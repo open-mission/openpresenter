@@ -357,7 +357,7 @@ fn md5_digest(initial_msg: &[u8]) -> [u8; 16] {
         0xeb86d391,
     ];
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 16];
         for (i, w_val) in w.iter_mut().enumerate() {
             let start = i * 4;

@@ -1290,21 +1290,19 @@ async fn get_songs(
 ) -> Json<Vec<SongSummary>> {
     let q = query.q.unwrap_or_default();
     let tag_filter = query.tag.filter(|t| !t.trim().is_empty());
-    let mut songs = if let Some(ref db) = state.db {
-        let db_guard = db.lock().await;
-        db_guard.search_songs(&q).unwrap_or_default()
-    } else {
-        Vec::new()
+    let Some(db) = state.catalog_reader.or(state.db) else {
+        return Json(Vec::new());
     };
-    if let Some(target_tag) = tag_filter {
-        songs.retain(|s| s.tags.iter().any(|t| t.eq_ignore_ascii_case(&target_tag)));
-    }
-    if let Some(lim) = query.limit
-        && lim > 0
-        && lim < songs.len()
-    {
-        songs.truncate(lim);
-    }
+    let reader = db.lock_owned().await;
+    let songs = tokio::task::spawn_blocking(move || {
+        reader.search_songs_filtered(&q, tag_filter.as_deref(), query.limit)
+    })
+    .await
+    .map_err(|err| tracing::error!("Falha na tarefa do catálogo: {err}"))
+    .and_then(|result| {
+        result.map_err(|err| tracing::error!("Falha na consulta do catálogo: {err}"))
+    })
+    .unwrap_or_default();
     Json(songs)
 }
 
@@ -1517,6 +1515,7 @@ async fn install_harpa_crista(
         "/Users/claudio/Downloads/harpa-crista.json",
         "assets/songs/harpa-crista.json",
         "../assets/songs/harpa-crista.json",
+        "../../assets/songs/harpa-crista.json",
     ];
 
     let mut json_content: Option<String> = None;
