@@ -9,3 +9,7 @@ A listagem em banco de arquivo deve funcionar com o mutex de escrita ocupado. Us
 Cada comando com duas rotas deve usar WebSocket aberto ou recorrer ao HTTP se o envio local não for possível. Preservar os comandos exclusivamente HTTP. Evitar cópias de slides não selecionados. Clientes que solicitam timer compacto devem receber apenas o timer nos pulsos, preservando snapshots e o protocolo anterior para os demais.
 
 Alterar somente a lista deve evitar o reenvio da apresentação. Trocar de slide deve consultar apenas os metadados necessários e respeitar o fundo, a duração e a mensagem do timer. Evitar escrever em setlists inativas. Permitir ao navegador adiar a pintura de cards fora da tela sem retirar botões da navegação por teclado.
+
+## Distribuição para teste
+
+A pré-release 0.6.5-rc.1 deve incluir as seis otimizações, gerar arquivos nas quatro plataformas do fluxo de release e preservar a versão estável. O prefixo de tag teste- evita o fluxo Docker. Usar dados isolados devido à migração 0014.

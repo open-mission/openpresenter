@@ -6,6 +6,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.6.5-rc.1]
+
+Versão de teste. Use um diretório separado em OPENPRESENTER_DATA_DIR. A migração 0014 altera o banco e pode impedir que a versão anterior o abra.
+
 ### Desempenho
 - A troca de slide evita copiar a mídia inteira. Alterações de lista preservam a apresentação e o navegador pode adiar a pintura dos cartões fora de vista em catálogos grandes.
 - A cada segundo do cronômetro, telas compatíveis recebem apenas os dados do timer.

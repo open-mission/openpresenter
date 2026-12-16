@@ -1,15 +1,9 @@
-name: Release
+name: Teste de desempenho
 
 on:
   push:
     tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag de release a publicar/atualizar (ex: v0.6.4)'
-        required: false
-        default: 'v0.6.4'
+      - 'teste-0.6.5-rc.1'
 
 permissions:
   contents: write
@@ -64,7 +58,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libappindicator3-dev librsvg2-dev libx11-dev libasound2-dev
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libx11-dev libasound2-dev
 
       - name: Build Rust Binary (Release)
         run: cargo build --release --locked --target ${{ matrix.target }} --package op-admin
@@ -91,7 +85,7 @@ jobs:
           path: ${{ matrix.archive_name }}
 
   release:
-    name: Publish Official GitHub Release
+    name: Publicar pré-release
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -106,8 +100,7 @@ jobs:
 
       - name: Extract Release Notes from CHANGELOG.md
         run: |
-          TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag || 'v0.6.4' }}"
-          VERSION="${TAG#v}"
+          VERSION="0.6.5-rc.1"
           python3 -c "
           import re, sys
           version = sys.argv[1]
@@ -128,11 +121,13 @@ jobs:
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag || 'v0.6.4' }}
+          tag_name: teste-0.6.5-rc.1
+          name: OpenPresenter 0.6.5-rc.1
           body_path: RELEASE_NOTES.md
           files: release-artifacts/*
           generate_release_notes: false
           draft: false
-          prerelease: false
+          prerelease: true
+          make_latest: "false"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

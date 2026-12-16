@@ -8,3 +8,4 @@
 6. Verificar envio único com WebSocket aberto e fallback HTTP sem conexão.
 7. Conferir timer compacto e legado, transição de slide e interface nos dois temas.
 8. Testar renomeação sem reenvio do estado e revalidar o catálogo nos dois temas.
+9. Validar versão dos pacotes, gatilho restrito à tag de teste e publicação marcada como pré-release.
