@@ -242,44 +242,43 @@ export function reconnectWebSocket(clientType: 'admin' | 'public' | 'stage' | 'r
 }
 
 export function sendWsMessage(msg: WsMessage) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  try {
     socket.send(JSON.stringify(msg));
+    return true;
+  } catch {
+    return false;
   }
 }
 
 export function selectSlide(mediaId: string, slideIndex: number) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'select_slide',
     payload: { media_id: mediaId, slide_index: slideIndex },
-  });
-
-  // Também dispara fetch HTTP como fallback garantido
+  })) return;
   void postCommand('/api/presentation/live', { media_id: mediaId, slide_index: slideIndex }, 'selecionar slide');
 }
 
 export function setDisplayMode(mode: DisplayMode) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'set_display_mode',
     payload: { mode },
-  });
-
+  })) return;
   void postCommand('/api/presentation/mode', { mode }, `alterar saída (${mode})`);
 }
 
 export function stopPresentation() {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'stop_presentation',
-  });
-
+  })) return;
   void postCommand('/api/presentation/stop', undefined, 'parar projeção');
 }
 
 export function setPresentationWallpaper(path?: string, mode: string = 'cover') {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'set_wallpaper',
     payload: { path, mode },
-  });
-
+  })) return;
   void postCommand('/api/presentation/wallpaper', { path, mode }, 'alterar papel de parede');
 }
 
@@ -359,49 +358,49 @@ export async function switchActiveSetlist(setlistId: string) {
 }
 
 export function startTimer() {
-  sendWsMessage({ type: 'start_timer' });
+  if (sendWsMessage({ type: 'start_timer' })) return;
   void postCommand('/api/timer/start', undefined, 'iniciar cronômetro');
 }
 
 export function pauseTimer() {
-  sendWsMessage({ type: 'pause_timer' });
+  if (sendWsMessage({ type: 'pause_timer' })) return;
   void postCommand('/api/timer/pause', undefined, 'pausar cronômetro');
 }
 
 export function resetTimer() {
-  sendWsMessage({ type: 'reset_timer' });
+  if (sendWsMessage({ type: 'reset_timer' })) return;
   void postCommand('/api/timer/reset', undefined, 'reiniciar cronômetro');
 }
 
 export function setTimer(durationSeconds: number, label?: string, allowOvertime?: boolean) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'set_timer',
     payload: { duration_seconds: durationSeconds, label, allow_overtime: allowOvertime },
-  });
+  })) return;
   void postCommand('/api/timer/set', { duration_seconds: durationSeconds, label, allow_overtime: allowOvertime }, 'definir cronômetro');
 }
 
 export function setTimerOvertime(allowOvertime: boolean) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'set_timer_overtime',
     payload: { allow_overtime: allowOvertime },
-  });
+  })) return;
   void postCommand('/api/timer/overtime', { allow_overtime: allowOvertime }, 'alternar hora extra');
 }
 
 export function quickPresentMedia(item: MediaItem, slideIndex: number = 0) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'quick_present_media',
     payload: { item, slide_index: slideIndex },
-  });
+  })) return;
   void postCommand('/api/presentation/quick-media', { item, slide_index: slideIndex }, 'apresentar mídia rápida');
 }
 
 export function setStageMessage(message?: string) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'set_stage_message',
     payload: { message },
-  });
+  })) return;
   void postCommand('/api/timer/message', { message }, 'enviar mensagem de palco');
 }
 
@@ -412,7 +411,7 @@ export function updateAudioPlayback(
   title: string,
   artistOrRef?: string
 ) {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'update_audio_playback',
     payload: {
       is_playing: isPlaying,
@@ -421,7 +420,7 @@ export function updateAudioPlayback(
       title,
       artist_or_ref: artistOrRef,
     },
-  });
+  })) return;
   void postCommand('/api/presentation/audio-playback', {
     is_playing: isPlaying,
     current_time_seconds: currentTimeSeconds,
@@ -432,9 +431,9 @@ export function updateAudioPlayback(
 }
 
 export function clearAudioPlayback() {
-  sendWsMessage({
+  if (sendWsMessage({
     type: 'clear_audio_playback',
-  });
+  })) return;
   void postCommand('/api/presentation/audio-playback/clear', undefined, 'limpar reprodução de áudio');
 }
 
