@@ -253,6 +253,7 @@ fn main() -> anyhow::Result<()> {
             info!("Modo headless ativo. Pressione Ctrl+C para encerrar.");
             rt.block_on(wait_for_shutdown_signal());
             let _ = shutdown_tx.send(());
+            rt.block_on(state.flush_audit());
             return Ok(());
         }
 
@@ -329,12 +330,14 @@ fn main() -> anyhow::Result<()> {
                             }
                             if let Some(tx) = shutdown_tx_opt.take() {
                                 let _ = tx.send(());
+                                rt.block_on(state.flush_audit());
                             }
                             *control_flow = ControlFlow::Exit;
                         } else if menu_event.id == ids.quit {
                             info!("Encerrando OpenPresenter via menu do System Tray.");
                             if let Some(tx) = shutdown_tx_opt.take() {
                                 let _ = tx.send(());
+                                rt.block_on(state.flush_audit());
                             }
                             *control_flow = ControlFlow::Exit;
                         }
@@ -359,6 +362,7 @@ fn main() -> anyhow::Result<()> {
         );
         rt.block_on(wait_for_shutdown_signal());
         let _ = shutdown_tx.send(());
+        rt.block_on(state.flush_audit());
         Ok(())
     }
 }
@@ -601,6 +605,26 @@ mod tests {
                 .map(|v| v.to_str().unwrap()),
             Some("*")
         );
+    }
+
+    #[tokio::test]
+    async fn live_audit_does_not_wait_for_sqlite() {
+        let (state, _dir) = mock_state_with_db();
+        let guard = state.db.as_ref().unwrap().lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            for action in ["slide_change", "display_mode_change"] {
+                state
+                    .queue_live_action(action, "presentation", "", None)
+                    .await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(guard);
+        state.flush_audit().await;
+        let logs = state.get_action_logs(2, 0, Some("presentation")).await;
+        assert_eq!(logs[0].action, "display_mode_change");
+        assert_eq!(logs[1].action, "slide_change");
     }
 
     fn mock_state_with_db() -> (AppState, tempfile::TempDir) {
