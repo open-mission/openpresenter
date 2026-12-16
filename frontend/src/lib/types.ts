@@ -298,6 +298,7 @@ export type WsMessage =
   | { type: 'identify'; payload: { client_type: string; route?: string; instance_id?: string; device_info?: string } }
   | { type: 'action_logged'; payload: { log: ActionLog } }
   | { type: 'connections_updated'; payload: { connections: ClientConnection[] } }
+  | { type: 'timer_updated'; payload: { timer: TimerState } }
   | { type: 'state_updated'; payload: { presentation: PresentationState } }
   | { type: 'media_items_updated'; payload: { media_items: MediaItem[] } }
   | { type: 'setlist_updated'; payload: { setlist: Setlist } }

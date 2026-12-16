@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { writable } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 
 const source = readFileSync(new URL('../src/lib/ws.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
@@ -59,4 +59,14 @@ test('cada comando usa um transporte, inclusive com WebSocket indisponível', ()
   dispatch();
   assert.equal(posts.length, 26);
   assert.equal(sent.length, 13);
+});
+
+test('pulso do timer preserva a apresentação atual', () => {
+  const { api } = setup();
+  const before = get(api.presentationState);
+  const timer = { ...before.timer, remaining_seconds: 42 };
+  api.socket.onmessage({ data: JSON.stringify({ type: 'timer_updated', payload: { timer } }) });
+  const after = get(api.presentationState);
+  assert.equal(after.timer.remaining_seconds, 42);
+  assert.deepEqual({ ...after, timer: before.timer }, { ...before });
 });

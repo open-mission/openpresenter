@@ -97,7 +97,7 @@ export function initWebSocket(clientType: 'admin' | 'public' | 'stage' | 'remote
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
-  const wsUrl = `${protocol}//${host}/ws`;
+  const wsUrl = `${protocol}//${host}/ws?compact_timer=1`;
 
   try {
     socket = new WebSocket(wsUrl);
@@ -160,6 +160,8 @@ function handleIncomingMessage(msg: WsMessage) {
   if (msg.type === 'sync_state') {
     presentationState.set(msg.payload.presentation);
     mediaItemsList.set(msg.payload.media_items);
+  } else if (msg.type === 'timer_updated') {
+    presentationState.update((state) => ({ ...state, timer: msg.payload.timer }));
   } else if (msg.type === 'state_updated') {
     presentationState.set(msg.payload.presentation);
   } else if (msg.type === 'media_items_updated') {

@@ -24,7 +24,13 @@ pub fn create_ws_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+#[derive(serde::Deserialize)]
+struct WsOptions {
+    compact_timer: Option<String>,
+}
+
 async fn ws_handler(
+    axum::extract::Query(options): axum::extract::Query<WsOptions>,
     State(state): State<AppState>,
     headers: HeaderMap,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -43,7 +49,14 @@ async fn ws_handler(
         })
         .unwrap_or_else(|| addr.ip().to_string());
 
-    ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip))
+    ws.on_upgrade(move |socket| {
+        handle_socket(
+            socket,
+            state,
+            client_ip,
+            options.compact_timer.as_deref() == Some("1"),
+        )
+    })
 }
 
 async fn snapshot(state: &AppState) -> [WsMessage; 2] {
@@ -62,6 +75,7 @@ async fn snapshot(state: &AppState) -> [WsMessage; 2] {
 
 pub(crate) async fn deliver(
     delivery: AppState,
+    compact_timer: bool,
     mut sender: impl futures_util::Sink<Message> + Unpin,
     mut replies: tokio::sync::mpsc::Receiver<()>,
 ) {
@@ -86,7 +100,7 @@ pub(crate) async fn deliver(
                 json.into()
             }
             event = events.recv() => match event {
-                Ok(frame) => match frame.text() {
+                Ok(frame) => match frame.text(compact_timer) {
                     Some(text) => text,
                     None => continue,
                 },
@@ -105,12 +119,12 @@ pub(crate) async fn deliver(
     }
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
+async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String, compact_timer: bool) {
     let (sender, mut receiver) = socket.split();
     let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
 
     let (pong, replies) = tokio::sync::mpsc::channel::<()>(1);
-    let mut send_task = tokio::spawn(deliver(state.clone(), sender, replies));
+    let mut send_task = tokio::spawn(deliver(state.clone(), compact_timer, sender, replies));
 
     let mut client_identity: Option<String> = None;
     let state_for_cleanup = state.clone();

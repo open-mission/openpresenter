@@ -936,6 +936,10 @@ pub enum WsMessage {
         path: Option<String>,
         mode: Option<String>,
     },
+    /// Pulso parcial para clientes que anunciam suporte ao timer compacto.
+    TimerUpdated {
+        timer: TimerState,
+    },
     /// Comando para iniciar a contagem regressiva do timer.
     StartTimer,
     /// Comando para pausar o timer.

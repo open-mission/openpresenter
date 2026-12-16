@@ -622,7 +622,7 @@ mod tests {
             },
         ));
         let (ping, replies) = tokio::sync::mpsc::channel(1);
-        let task = tokio::spawn(ws::deliver(state.clone(), sink, replies));
+        let task = tokio::spawn(ws::deliver(state.clone(), false, sink, replies));
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             assert!(matches!(
                 received.recv().await,
@@ -667,8 +667,8 @@ mod tests {
             state.broadcast_tx.send(op_core::WsMessage::Pong).ok(),
             Some(2)
         );
-        let left = a.recv().await.unwrap().text().unwrap();
-        let right = b.recv().await.unwrap().text().unwrap();
+        let left = a.recv().await.unwrap().text(false).unwrap();
+        let right = b.recv().await.unwrap().text(false).unwrap();
         assert_eq!(left.as_ptr(), right.as_ptr());
     }
 
@@ -689,6 +689,28 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn compact_and_legacy_timer_ticks_agree() {
+        use op_core::WsMessage;
+        let state = mock_state();
+        state.start_timer().await;
+        let mut events = state.broadcast_tx.subscribe();
+        state.tick_timer().await;
+        let frame = events.recv().await.unwrap();
+        let full = frame.text(false).unwrap();
+        let compact = frame.text(true).unwrap();
+        assert!(compact.len() < full.len());
+        let WsMessage::StateUpdated { presentation } = serde_json::from_str(&full).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_str::<WsMessage>(&compact).unwrap(),
+            WsMessage::TimerUpdated {
+                timer: presentation.timer
+            }
+        );
     }
 
     #[tokio::test]
@@ -1605,7 +1627,7 @@ mod tests {
         assert_eq!(reload_resp.status(), StatusCode::OK);
 
         let ws_msg: op_core::WsMessage =
-            serde_json::from_str(rx.recv().await.unwrap().text().unwrap().as_str()).unwrap();
+            serde_json::from_str(rx.recv().await.unwrap().text(false).unwrap().as_str()).unwrap();
         assert_eq!(
             ws_msg,
             op_core::WsMessage::ReloadClients {

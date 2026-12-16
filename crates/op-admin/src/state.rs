@@ -15,11 +15,15 @@ const BROADCAST_CAPACITY: usize = 128;
 /// A primeira tela serializa o evento. As demais compartilham o mesmo buffer.
 pub struct Frame {
     message: WsMessage,
+    compact_timer: Option<Utf8Bytes>,
     text: OnceLock<Option<Utf8Bytes>>,
 }
 
 impl Frame {
-    pub fn text(&self) -> Option<Utf8Bytes> {
+    pub fn text(&self, compact: bool) -> Option<Utf8Bytes> {
+        if compact && let Some(text) = &self.compact_timer {
+            return Some(text.clone());
+        }
         self.text
             .get_or_init(|| {
                 serde_json::to_string(&self.message)
@@ -35,6 +39,22 @@ impl Frame {
 pub struct Events(broadcast::Sender<Arc<Frame>>);
 
 impl Events {
+    fn timer_tick(&self, presentation: PresentationState) {
+        if self.0.receiver_count() == 0 {
+            return;
+        }
+        let compact_timer = serde_json::to_string(&WsMessage::TimerUpdated {
+            timer: presentation.timer.clone(),
+        })
+        .ok()
+        .map(Into::into);
+        let _ = self.0.send(Arc::new(Frame {
+            message: WsMessage::StateUpdated { presentation },
+            compact_timer,
+            text: OnceLock::new(),
+        }));
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<Frame>> {
         self.0.subscribe()
     }
@@ -45,6 +65,7 @@ impl Events {
     ) -> Result<usize, broadcast::error::SendError<Arc<Frame>>> {
         self.0.send(Arc::new(Frame {
             message,
+            compact_timer: None,
             text: OnceLock::new(),
         }))
     }
@@ -1062,7 +1083,7 @@ impl AppState {
 
     /// Decrementa 1 segundo caso o timer esteja em execução.
     /// Para automaticamente em 00:00 a menos que allow_overtime seja verdadeiro.
-    pub async fn tick_timer(&self) -> Option<PresentationState> {
+    pub async fn tick_timer(&self) {
         let mut state = self.presentation.write().await;
         if state.timer.running {
             if state.timer.remaining_seconds <= 1 && !state.timer.allow_overtime {
@@ -1075,13 +1096,7 @@ impl AppState {
             let updated = state.clone();
             drop(state);
 
-            let _ = self.broadcast_tx.send(WsMessage::StateUpdated {
-                presentation: updated.clone(),
-            });
-
-            Some(updated)
-        } else {
-            None
+            self.broadcast_tx.timer_tick(updated);
         }
     }
 }

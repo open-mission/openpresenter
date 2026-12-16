@@ -159,3 +159,5 @@ As conexões compartilham eventos imutáveis com serialização sob demanda. Cad
 A migração 0014 indexa títulos com NOCASE. A rota de músicas usa uma conexão somente leitura em arquivos WAL, com reserva na conexão principal, e executa SQL no pool bloqueante.
 
 O painel tenta enviar comandos de apresentação por WebSocket. Se não houver conexão aberta ou o envio lançar erro, usa HTTP. O retorno de send indica aceitação local, sem confirmação remota.
+
+Clientes com `/ws?compact_timer=1` recebem `timer_updated` nos pulsos. O servidor continua a controlar o tempo e envia o estado completo ao conectar, ao recuperar atrasos e para clientes antigos.
