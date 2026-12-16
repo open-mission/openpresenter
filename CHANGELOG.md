@@ -7,6 +7,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Desempenho
+- A cada segundo do cronômetro, telas compatíveis recebem apenas os dados do timer.
 - O painel evita enviar o mesmo comando por WebSocket e HTTP. O HTTP permanece disponível quando o envio local falha.
 - O catálogo filtra por tag e limita resultados no SQLite, com índice de título e leitor independente.
 - O servidor compartilha o JSON entre telas, responde ao ping só na conexão de origem e ressincroniza telas atrasadas.
