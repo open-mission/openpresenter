@@ -66,6 +66,7 @@ pub struct AppState {
     pub outputs: Arc<RwLock<OutputsConfig>>,
     pub connections: Arc<RwLock<Vec<ClientConnection>>>,
     pub broadcast_tx: Events,
+    pub catalog_reader: Option<Arc<tokio::sync::Mutex<op_db::Database>>>,
     pub db: Option<Arc<tokio::sync::Mutex<op_db::Database>>>,
     pub http_client: reqwest::Client,
     pub updater: crate::updater::SharedUpdater,
@@ -138,6 +139,15 @@ impl AppState {
         let updater = Arc::new(RwLock::new(crate::updater::UpdaterState::default()));
 
         let (audit, mut pending) = tokio::sync::mpsc::channel(256);
+        let catalog_reader = db
+            .as_ref()
+            .filter(|db| db.path().is_file())
+            .and_then(|db| {
+                db.open_reader()
+                    .map_err(|err| tracing::warn!("Usando conexão principal para buscas: {err}"))
+                    .ok()
+            })
+            .map(|reader| Arc::new(tokio::sync::Mutex::new(reader)));
         let db = db.map(|d| Arc::new(tokio::sync::Mutex::new(d)));
         let writer = db.clone();
         let events = broadcast_tx.clone();
@@ -165,6 +175,7 @@ impl AppState {
             }
         });
         let app_state = Self {
+            catalog_reader,
             audit,
             session,
             presentation: Arc::new(RwLock::new(initial_presentation)),

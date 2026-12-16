@@ -673,6 +673,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn song_catalog_does_not_wait_for_writer() {
+        let (state, _dir) = mock_state_with_db();
+        let writer = state.db.clone().unwrap();
+        let _guard = writer.lock().await;
+        let request = axum::http::Request::builder()
+            .uri("/api/songs?limit=50")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            create_routes(state).oneshot(request),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn live_audit_does_not_wait_for_sqlite() {
         let (state, _dir) = mock_state_with_db();
         let guard = state.db.as_ref().unwrap().lock().await;

@@ -153,3 +153,7 @@ O servidor aplica os comandos WebSocket em memória e encaminha seus registros a
 ## Entrega WebSocket
 
 As conexões compartilham eventos imutáveis com serialização sob demanda. Cada socket responde aos próprios pings. Se o receptor perder eventos, ele assina a partir do fim da fila e recebe novamente a apresentação, as mídias e a lista de conexões.
+
+## Leitura do catálogo
+
+A migração 0014 indexa títulos com NOCASE. A rota de músicas usa uma conexão somente leitura em arquivos WAL, com reserva na conexão principal, e executa SQL no pool bloqueante.

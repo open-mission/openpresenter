@@ -56,7 +56,7 @@ pub struct Database {
 
 impl Database {
     /// Número total de migrações registradas.
-    pub const MIGRATIONS_COUNT: u32 = 13;
+    pub const MIGRATIONS_COUNT: u32 = 14;
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
@@ -76,7 +76,21 @@ impl Database {
                 "../migrations/0012_team_member_remote_access.sql"
             )),
             M::up(include_str!("../migrations/0013_song_audio_url.sql")),
+            M::up(include_str!("../migrations/0014_song_title.sql")),
         ])
+    }
+
+    /// Abre um leitor do mesmo arquivo WAL, sem reaplicar migrações.
+    pub fn open_reader(&self) -> Result<Self, DbError> {
+        let conn =
+            Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(DbError::Open)?;
+        conn.busy_timeout(Duration::from_secs(5))
+            .map_err(DbError::Open)?;
+        Ok(Self {
+            conn,
+            path: self.path.clone(),
+        })
     }
 
     /// Abre o banco, aplica os PRAGMAs e roda as migrações pendentes.
@@ -696,6 +710,18 @@ impl Database {
 
     /// Pesquisa músicas usando SQLite FTS5 por título, artista e trechos de letra.
     pub fn search_songs(&self, query: &str) -> Result<Vec<SongSummary>, DbError> {
+        self.search_songs_filtered(query, None, None)
+    }
+
+    /// Filtra antes do limite. Zero preserva a listagem completa sem termo.
+    pub fn search_songs_filtered(
+        &self,
+        query: &str,
+        tag: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<SongSummary>, DbError> {
+        let requested = limit.filter(|&n| n > 0).and_then(|n| i64::try_from(n).ok());
+        let search_limit = requested.unwrap_or(1000).min(1000);
         let clean = query.trim();
         let parse_tags = |raw: Option<String>| -> Vec<String> {
             raw.map(|s| {
@@ -714,11 +740,12 @@ impl Database {
                     "SELECT s.id, s.title, s.artist, s.song_key, s.bpm, s.composer, s.album,
                             (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id = s.id),
                             s.audio_url
-                     FROM songs s ORDER BY s.title COLLATE NOCASE ASC",
+                     FROM songs s WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM song_tags t WHERE t.song_id = s.id AND t.tag = ?1 COLLATE NOCASE))
+                     ORDER BY s.title COLLATE NOCASE ASC LIMIT ?2",
                 )
                 .map_err(DbError::Read)?;
             let summaries = stmt
-                .query_map([], |r| {
+                .query_map(rusqlite::params![tag, requested.unwrap_or(-1)], |r| {
                     let tags_raw: Option<String> = r.get(7)?;
                     let audio_url: Option<String> = r.get(8)?;
                     Ok(SongSummary {
@@ -748,27 +775,28 @@ impl Database {
                               s.audio_url
                        FROM songs_fts f
                        JOIN songs s ON s.id = f.song_id
-                       WHERE songs_fts MATCH ?1
+                       WHERE songs_fts MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM song_tags t WHERE t.song_id = s.id AND t.tag = ?2 COLLATE NOCASE))
                        ORDER BY rank
-                       LIMIT 1000";
+                       LIMIT ?3";
 
         if let Ok(mut stmt) = self.conn.prepare(fts_sql)
-            && let Ok(summaries) = stmt.query_map(rusqlite::params![fts_query], |r| {
-                let tags_raw: Option<String> = r.get(8)?;
-                let audio_url: Option<String> = r.get(9)?;
-                Ok(SongSummary {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    artist: r.get(2)?,
-                    song_key: r.get(3)?,
-                    bpm: r.get(4)?,
-                    composer: r.get(5)?,
-                    album: r.get(6)?,
-                    preview_snippet: r.get(7)?,
-                    tags: parse_tags(tags_raw),
-                    audio_url: audio_url.filter(|s| !s.is_empty()),
+            && let Ok(summaries) =
+                stmt.query_map(rusqlite::params![fts_query, tag, search_limit], |r| {
+                    let tags_raw: Option<String> = r.get(8)?;
+                    let audio_url: Option<String> = r.get(9)?;
+                    Ok(SongSummary {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        artist: r.get(2)?,
+                        song_key: r.get(3)?,
+                        bpm: r.get(4)?,
+                        composer: r.get(5)?,
+                        album: r.get(6)?,
+                        preview_snippet: r.get(7)?,
+                        tags: parse_tags(tags_raw),
+                        audio_url: audio_url.filter(|s| !s.is_empty()),
+                    })
                 })
-            })
         {
             let list = summaries.filter_map(Result::ok).collect::<Vec<_>>();
             if !list.is_empty() {
@@ -791,15 +819,16 @@ impl Database {
                         (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id = s.id),
                         s.audio_url
                  FROM songs s
-                 WHERE s.title LIKE ?1 ESCAPE '\\'
+                 WHERE (s.title LIKE ?1 ESCAPE '\\'
                     OR s.artist LIKE ?1 ESCAPE '\\'
                     OR s.lyrics_raw LIKE ?1 ESCAPE '\\'
-                 ORDER BY s.title COLLATE NOCASE ASC LIMIT 1000",
+                 ) AND (?2 IS NULL OR EXISTS (SELECT 1 FROM song_tags t WHERE t.song_id = s.id AND t.tag = ?2 COLLATE NOCASE))
+                 ORDER BY s.title COLLATE NOCASE ASC LIMIT ?3",
             )
             .map_err(DbError::Read)?;
 
         let list = fallback_stmt
-            .query_map(rusqlite::params![pattern], |r| {
+            .query_map(rusqlite::params![pattern, tag, search_limit], |r| {
                 let tags_raw: Option<String> = r.get(7)?;
                 let audio_url: Option<String> = r.get(8)?;
                 Ok(SongSummary {
@@ -2764,7 +2793,7 @@ mod tests {
         let path = dir.path().join("open-presenter.db");
         let db = Database::open(&path).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -2801,7 +2830,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -3049,7 +3078,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let meta = db.load_meta().unwrap().unwrap();
         assert_eq!(meta.first_run_at, ts(2026, 10, 28, 10, 0));
         let count: i64 = db
@@ -3262,6 +3291,40 @@ mod tests {
             conn.pragma_update(None, "user_version", 99).unwrap();
         }
         assert!(matches!(Database::open(&path), Err(DbError::Migration(_))));
+    }
+
+    #[test]
+    fn catalog_filters_before_limiting_and_uses_title_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("catalog.db")).unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO songs(id,title) VALUES ('1','Amor A'), ('2','Amor B'), ('3','Amor C');
+            INSERT INTO song_tags VALUES ('2','Culto'), ('3','Culto');
+            INSERT INTO songs_fts(song_id,title,lyrics) SELECT id,title,title FROM songs;",
+            )
+            .unwrap();
+        for query in ["", "amo", "mor"] {
+            let rows = db
+                .search_songs_filtered(query, Some("culto"), Some(1))
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "2");
+            assert_eq!(rows[0].preview_snippet.is_some(), query == "amo");
+        }
+        assert_eq!(
+            db.search_songs_filtered("", None, Some(0)).unwrap().len(),
+            3
+        );
+        let plan: String = db
+            .conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM songs ORDER BY title COLLATE NOCASE LIMIT 50",
+                [],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("idx_songs_title_nocase"), "{plan}");
     }
 
     #[test]
