@@ -1,0 +1,6 @@
+# Plano de validação
+
+1. Enfileirar auditoria e verificar persistência com banco temporariamente ocupado.
+2. Isolar respostas e testar recuperação após saturação do canal de transmissão.
+3. Migrar o índice do catálogo e testar filtro e limite com busca vazia, FTS e busca parcial.
+4. Comparar os planos SQL e executar os testes do workspace.

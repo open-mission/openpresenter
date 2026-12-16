@@ -1360,7 +1360,14 @@ impl Database {
 
     /// Insere um novo registro de log de ação no histórico auditável.
     pub fn insert_action_log(&mut self, log: &CreateActionLog) -> Result<ActionLog, DbError> {
-        let timestamp = chrono::Local::now().to_rfc3339();
+        self.insert_action_log_at(log, chrono::Local::now().to_rfc3339())
+    }
+
+    pub fn insert_action_log_at(
+        &mut self,
+        log: &CreateActionLog,
+        timestamp: String,
+    ) -> Result<ActionLog, DbError> {
         self.conn
             .execute(
                 "INSERT INTO action_logs (timestamp, action, category, details, instance_id, client_type, device_info, ip_address)

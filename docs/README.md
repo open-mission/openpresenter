@@ -466,3 +466,8 @@
 4. `docs/architecture/overview.md` acompanha a estrutura real do código.
 5. `CHANGELOG.md` registra toda mudança visível ao usuário.
 6. Este índice deve linkar todos os documentos.
+
+## Desempenho ao vivo
+
+- [Especificação](specs/performance-ao-vivo.md)
+- [Plano](plans/performance-ao-vivo.md)

@@ -145,3 +145,7 @@ O OpenPresenter suporta exportação e restauração integral de dados para tran
 - Download atômico do pacote compactado correspondente ao SO (`.zip` no Windows, `.tar.gz` no macOS e Linux) para diretório temporário.
 - Extração e substituição atômica no caminho de `current_exe()`, tratando locks de arquivo no Windows através de renomeação temporária `.old.exe`.
 - Preservação total de dados: banco SQLite (`open-presenter.db`), mídias e bíblias continuam intactos no diretório de dados do usuário.
+
+## Auditoria ao vivo
+
+O servidor aplica os comandos WebSocket em memória e encaminha seus registros a uma fila FIFO limitada a 256 itens. Um consumidor usa o pool bloqueante do Tokio e publica o registro após a gravação. A saturação aplica contrapressão ao produtor. A saída normal aguarda os registros anteriores ao pedido de encerramento.

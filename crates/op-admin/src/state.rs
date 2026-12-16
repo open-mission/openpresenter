@@ -11,9 +11,15 @@ use crate::session::SessionView;
 /// Capacidade do canal de broadcast de mensagens em tempo real.
 const BROADCAST_CAPACITY: usize = 128;
 
-/// Estado global compartilhado do aplicativo em memória.
+/// Trabalho do consumidor de auditoria dos comandos ao vivo.
+enum Audit {
+    Record(CreateActionLog, String),
+    Flush(tokio::sync::oneshot::Sender<()>),
+}
+
 #[derive(Clone)]
 pub struct AppState {
+    audit: tokio::sync::mpsc::Sender<Audit>,
     pub session: SessionView,
     pub presentation: Arc<RwLock<PresentationState>>,
     pub media_items: Arc<RwLock<Vec<MediaItem>>>,
@@ -92,7 +98,35 @@ impl AppState {
 
         let updater = Arc::new(RwLock::new(crate::updater::UpdaterState::default()));
 
+        let (audit, mut pending) = tokio::sync::mpsc::channel(256);
+        let db = db.map(|d| Arc::new(tokio::sync::Mutex::new(d)));
+        let writer = db.clone();
+        let events = broadcast_tx.clone();
+        tokio::spawn(async move {
+            while let Some(job) = pending.recv().await {
+                match job {
+                    Audit::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                    Audit::Record(entry, timestamp) => {
+                        let Some(db) = writer.clone() else { continue };
+                        match tokio::task::spawn_blocking(move || {
+                            db.blocking_lock().insert_action_log_at(&entry, timestamp)
+                        })
+                        .await
+                        {
+                            Ok(Ok(log)) => {
+                                let _ = events.send(WsMessage::ActionLogged { log });
+                            }
+                            Ok(Err(err)) => tracing::error!("Falha ao gravar auditoria: {err}"),
+                            Err(err) => tracing::error!("Falha na tarefa de auditoria: {err}"),
+                        }
+                    }
+                }
+            }
+        });
         let app_state = Self {
+            audit,
             session,
             presentation: Arc::new(RwLock::new(initial_presentation)),
             media_items: Arc::new(RwLock::new(initial_items)),
@@ -100,7 +134,7 @@ impl AppState {
             outputs: Arc::new(RwLock::new(outputs)),
             connections: Arc::new(RwLock::new(Vec::new())),
             broadcast_tx,
-            db: db.map(|d| Arc::new(tokio::sync::Mutex::new(d))),
+            db,
             http_client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -664,7 +698,42 @@ impl AppState {
         details: &str,
         conn: Option<&ClientConnection>,
     ) -> Option<ActionLog> {
-        let create_log = CreateActionLog {
+        self.log_action_custom(Self::action_entry(action, category, details, conn))
+            .await
+    }
+
+    pub async fn queue_live_action(
+        &self,
+        action: &str,
+        category: &str,
+        details: &str,
+        conn: Option<&ClientConnection>,
+    ) {
+        let entry = Self::action_entry(action, category, details, conn);
+        if self
+            .audit
+            .send(Audit::Record(entry, chrono::Local::now().to_rfc3339()))
+            .await
+            .is_err()
+        {
+            tracing::error!("Fila de auditoria indisponível");
+        }
+    }
+
+    pub async fn flush_audit(&self) {
+        let (done, wait) = tokio::sync::oneshot::channel();
+        if self.audit.send(Audit::Flush(done)).await.is_err() || wait.await.is_err() {
+            tracing::error!("Falha ao aguardar auditoria");
+        }
+    }
+
+    fn action_entry(
+        action: &str,
+        category: &str,
+        details: &str,
+        conn: Option<&ClientConnection>,
+    ) -> CreateActionLog {
+        CreateActionLog {
             action: action.to_string(),
             category: category.to_string(),
             details: details.to_string(),
@@ -672,8 +741,7 @@ impl AppState {
             client_type: conn.map(|c| c.client_type.clone()),
             device_info: conn.and_then(|c| c.device_info.clone()),
             ip_address: conn.map(|c| c.ip.clone()),
-        };
-        self.log_action_custom(create_log).await
+        }
     }
 
     /// Grava uma ação com dados estruturados completos e transmite notificação WebSocket.

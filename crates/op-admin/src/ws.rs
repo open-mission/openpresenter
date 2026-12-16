@@ -139,15 +139,15 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                             slide_index + 1,
                             media_id
                         );
+                        state.select_slide(media_id, slide_index).await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "slide_change",
                                 "presentation",
                                 &details,
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.select_slide(media_id, slide_index).await;
                     }
                     Ok(WsMessage::SetDisplayMode { mode }) => {
                         let conn_info = state.get_connection_info(&conn_id).await;
@@ -157,66 +157,66 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                             op_core::DisplayMode::ClearText => "Texto Oculto (Papel de Parede)",
                         };
                         let details = format!("Modo de exibição alterado para {}", mode_label);
+                        state.set_display_mode(mode).await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "display_mode_change",
                                 "presentation",
                                 &details,
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.set_display_mode(mode).await;
                     }
                     Ok(WsMessage::StopPresentation) => {
                         let conn_info = state.get_connection_info(&conn_id).await;
+                        state.stop_presentation().await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "presentation_stop",
                                 "presentation",
                                 "Apresentação parada",
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.stop_presentation().await;
                     }
                     Ok(WsMessage::SetWallpaper { path, mode }) => {
                         state.set_wallpaper(path, mode).await;
                     }
                     Ok(WsMessage::StartTimer) => {
                         let conn_info = state.get_connection_info(&conn_id).await;
+                        state.start_timer().await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "timer_start",
                                 "timer",
                                 "Cronômetro iniciado",
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.start_timer().await;
                     }
                     Ok(WsMessage::PauseTimer) => {
                         let conn_info = state.get_connection_info(&conn_id).await;
+                        state.pause_timer().await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "timer_pause",
                                 "timer",
                                 "Cronômetro pausado",
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.pause_timer().await;
                     }
                     Ok(WsMessage::ResetTimer) => {
                         let conn_info = state.get_connection_info(&conn_id).await;
+                        state.reset_timer().await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "timer_reset",
                                 "timer",
                                 "Cronômetro reiniciado",
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.reset_timer().await;
                     }
                     Ok(WsMessage::SetTimer {
                         duration_seconds,
@@ -242,15 +242,15 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                             slide_index.unwrap_or(0) + 1
                         );
                         state
-                            .log_action(
+                            .quick_present_media_with_slide(item, slide_index.unwrap_or(0))
+                            .await;
+                        state
+                            .queue_live_action(
                                 "quick_present_start",
                                 category,
                                 &details,
                                 conn_info.as_ref(),
                             )
-                            .await;
-                        state
-                            .quick_present_media_with_slide(item, slide_index.unwrap_or(0))
                             .await;
                     }
                     Ok(WsMessage::SetStageMessage { message }) => {
@@ -261,15 +261,15 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                             }
                             _ => "Mensagem para o palco removida".to_string(),
                         };
+                        state.set_stage_message(message).await;
                         state
-                            .log_action(
+                            .queue_live_action(
                                 "stage_message_change",
                                 "presentation",
                                 &details,
                                 conn_info.as_ref(),
                             )
                             .await;
-                        state.set_stage_message(message).await;
                     }
                     Ok(WsMessage::UpdateAudioPlayback {
                         is_playing,
