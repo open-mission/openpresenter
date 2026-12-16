@@ -161,3 +161,5 @@ A migração 0014 indexa títulos com NOCASE. A rota de músicas usa uma conexã
 O painel tenta enviar comandos de apresentação por WebSocket. Se não houver conexão aberta ou o envio lançar erro, usa HTTP. O retorno de send indica aceitação local, sem confirmação remota.
 
 Clientes com `/ws?compact_timer=1` recebem `timer_updated` nos pulsos. O servidor continua a controlar o tempo e envia o estado completo ao conectar, ao recuperar atrasos e para clientes antigos.
+
+Adição, renomeação e reordenação usam o evento existente `media_items_updated`. A remoção pode também alterar a apresentação e mantém a sincronização completa.

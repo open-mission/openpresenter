@@ -714,6 +714,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rename_updates_only_media_and_ignores_no_ops() {
+        let state = mock_state();
+        let mut events = state.broadcast_tx.subscribe();
+        let id = state.media_items.read().await[0].id.clone();
+        assert!(state.rename_media_item(&id, "Novo título").await);
+        let event = events.recv().await.unwrap().text(false).unwrap();
+        assert!(
+            matches!(serde_json::from_str(&event).unwrap(), op_core::WsMessage::MediaItemsUpdated{ media_items } if media_items[0].title == "Novo título")
+        );
+        assert!(state.rename_media_item(&id, "Novo título").await);
+        assert!(!state.remove_media_item("missing").await);
+        assert!(events.is_empty());
+    }
+
+    #[tokio::test]
     async fn live_audit_does_not_wait_for_sqlite() {
         let (state, _dir) = mock_state_with_db();
         let guard = state.db.as_ref().unwrap().lock().await;
