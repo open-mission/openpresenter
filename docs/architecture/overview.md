@@ -149,3 +149,7 @@ O OpenPresenter suporta exportação e restauração integral de dados para tran
 ## Auditoria ao vivo
 
 O servidor aplica os comandos WebSocket em memória e encaminha seus registros a uma fila FIFO limitada a 256 itens. Um consumidor usa o pool bloqueante do Tokio e publica o registro após a gravação. A saturação aplica contrapressão ao produtor. A saída normal aguarda os registros anteriores ao pedido de encerramento.
+
+## Entrega WebSocket
+
+As conexões compartilham eventos imutáveis com serialização sob demanda. Cada socket responde aos próprios pings. Se o receptor perder eventos, ele assina a partir do fim da fila e recebe novamente a apresentação, as mídias e a lista de conexões.

@@ -46,55 +46,82 @@ async fn ws_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip))
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
-    let (mut sender, mut receiver) = socket.split();
-    let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
-
-    // 1. Envia estado inicial completo ao cliente conectado
+async fn snapshot(state: &AppState) -> [WsMessage; 2] {
     let presentation = state.presentation.read().await.clone();
     let media_items = state.media_items.read().await.clone();
+    [
+        WsMessage::SyncState {
+            presentation,
+            media_items,
+        },
+        WsMessage::ConnectionsUpdated {
+            connections: state.get_connections().await,
+        },
+    ]
+}
 
-    let initial_sync = WsMessage::SyncState {
-        presentation,
-        media_items,
-    };
-
-    if let Ok(json) = serde_json::to_string(&initial_sync)
-        && let Err(err) = sender.send(Message::Text(json.into())).await
-    {
-        warn!("Falha ao enviar estado inicial para cliente WebSocket: {err}");
-        return;
-    }
-
-    // Envia lista atual de conexões
-    let current_conns = state.get_connections().await;
-    let conns_sync = WsMessage::ConnectionsUpdated {
-        connections: current_conns,
-    };
-    if let Ok(json) = serde_json::to_string(&conns_sync) {
-        let _ = sender.send(Message::Text(json.into())).await;
-    }
-
-    // 2. Cria canal de escuta do broadcast interno do servidor
-    let mut broadcast_rx = state.broadcast_tx.subscribe();
-
-    // 3. Tarefa para transmitir mensagens de broadcast ao cliente
-    let send_task = tokio::spawn(async move {
-        while let Ok(msg) = broadcast_rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&msg)
-                && sender.send(Message::Text(json.into())).await.is_err()
-            {
-                break;
+pub(crate) async fn deliver(
+    delivery: AppState,
+    mut sender: impl futures_util::Sink<Message> + Unpin,
+    mut replies: tokio::sync::mpsc::Receiver<()>,
+) {
+    let mut events = delivery.broadcast_tx.subscribe();
+    let mut sync = true;
+    loop {
+        if sync {
+            for msg in snapshot(&delivery).await {
+                let Ok(json) = serde_json::to_string(&msg) else {
+                    return;
+                };
+                if sender.send(Message::Text(json.into())).await.is_err() {
+                    return;
+                }
             }
+            sync = false;
         }
-    });
+        let text = tokio::select! {
+            reply = replies.recv() => {
+                if reply.is_none() { return; }
+                let Ok(json) = serde_json::to_string(&WsMessage::Pong) else { return };
+                json.into()
+            }
+            event = events.recv() => match event {
+                Ok(frame) => match frame.text() {
+                    Some(text) => text,
+                    None => continue,
+                },
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!("Cliente atrasado em {skipped} eventos, reenviando estado");
+                    events = events.resubscribe();
+                    sync = true;
+                    continue;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        };
+        if sender.send(Message::Text(text)).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
+    let (sender, mut receiver) = socket.split();
+    let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
+
+    let (pong, replies) = tokio::sync::mpsc::channel::<()>(1);
+    let mut send_task = tokio::spawn(deliver(state.clone(), sender, replies));
 
     let mut client_identity: Option<String> = None;
     let state_for_cleanup = state.clone();
     let conn_id_for_cleanup = conn_id.clone();
 
-    // 4. Loop de leitura de mensagens enviadas pelo cliente
-    while let Some(result) = receiver.next().await {
+    // Loop de leitura de mensagens enviadas pelo cliente
+    loop {
+        let result = tokio::select! {
+            _ = &mut send_task => break,
+            result = receiver.next() => match result { Some(result) => result, None => break },
+        };
         match result {
             Ok(Message::Text(text)) => {
                 debug!("Mensagem WebSocket recebida: {text}");
@@ -310,7 +337,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         let _ = state.broadcast_tx.send(WsMessage::ReloadClients { target });
                     }
                     Ok(WsMessage::Ping) => {
-                        let _ = state.broadcast_tx.send(WsMessage::Pong);
+                        if pong.send(()).await.is_err() {
+                            break;
+                        }
                     }
                     Ok(_) => {}
                     Err(err) => {
@@ -336,7 +365,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
     // Cancelar tarefa de envio
     send_task.abort();
 
-    // 5. Limpeza de conexão
+    // Limpeza de conexão
     state_for_cleanup
         .remove_connection(&conn_id_for_cleanup)
         .await;

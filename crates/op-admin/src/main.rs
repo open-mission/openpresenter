@@ -608,6 +608,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lagged_socket_resyncs_and_pong_is_private() {
+        use axum::extract::ws::Message;
+        use op_core::WsMessage;
+        let state = mock_state();
+        let (out, mut received) = tokio::sync::mpsc::channel(1);
+        let sink = Box::pin(futures_util::sink::unfold(
+            out,
+            |out, msg: Message| async move {
+                let parsed = serde_json::from_str::<WsMessage>(msg.to_text().unwrap()).unwrap();
+                out.send(parsed).await.map_err(|_| ())?;
+                Ok::<_, ()>(out)
+            },
+        ));
+        let (ping, replies) = tokio::sync::mpsc::channel(1);
+        let task = tokio::spawn(ws::deliver(state.clone(), sink, replies));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            assert!(matches!(
+                received.recv().await,
+                Some(WsMessage::SyncState { .. })
+            ));
+            for _ in 0..300 {
+                let _ = state.broadcast_tx.send(WsMessage::StartTimer);
+            }
+            assert!(matches!(
+                received.recv().await,
+                Some(WsMessage::ConnectionsUpdated { .. })
+            ));
+            assert!(matches!(
+                received.recv().await,
+                Some(WsMessage::SyncState { .. })
+            ));
+            assert!(matches!(
+                received.recv().await,
+                Some(WsMessage::ConnectionsUpdated { .. })
+            ));
+            let mut other = state.broadcast_tx.subscribe();
+            ping.send(()).await.unwrap();
+            assert_eq!(received.recv().await, Some(WsMessage::Pong));
+            assert!(matches!(
+                other.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ));
+            let _ = state.broadcast_tx.send(WsMessage::PauseTimer);
+            assert_eq!(received.recv().await, Some(WsMessage::PauseTimer));
+        })
+        .await
+        .unwrap();
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn broadcast_reuses_serialized_frames() {
+        let state = mock_state();
+        let mut a = state.broadcast_tx.subscribe();
+        let mut b = state.broadcast_tx.subscribe();
+        assert_eq!(
+            state.broadcast_tx.send(op_core::WsMessage::Pong).ok(),
+            Some(2)
+        );
+        let left = a.recv().await.unwrap().text().unwrap();
+        let right = b.recv().await.unwrap().text().unwrap();
+        assert_eq!(left.as_ptr(), right.as_ptr());
+    }
+
+    #[tokio::test]
     async fn live_audit_does_not_wait_for_sqlite() {
         let (state, _dir) = mock_state_with_db();
         let guard = state.db.as_ref().unwrap().lock().await;
@@ -1520,7 +1585,8 @@ mod tests {
             .unwrap();
         assert_eq!(reload_resp.status(), StatusCode::OK);
 
-        let ws_msg = rx.recv().await.unwrap();
+        let ws_msg: op_core::WsMessage =
+            serde_json::from_str(rx.recv().await.unwrap().text().unwrap().as_str()).unwrap();
         assert_eq!(
             ws_msg,
             op_core::WsMessage::ReloadClients {

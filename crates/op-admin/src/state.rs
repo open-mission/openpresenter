@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use axum::extract::ws::Utf8Bytes;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::{RwLock, broadcast};
 
 use op_core::{
@@ -10,6 +11,44 @@ use crate::session::SessionView;
 
 /// Capacidade do canal de broadcast de mensagens em tempo real.
 const BROADCAST_CAPACITY: usize = 128;
+
+/// A primeira tela serializa o evento. As demais compartilham o mesmo buffer.
+pub struct Frame {
+    message: WsMessage,
+    text: OnceLock<Option<Utf8Bytes>>,
+}
+
+impl Frame {
+    pub fn text(&self) -> Option<Utf8Bytes> {
+        self.text
+            .get_or_init(|| {
+                serde_json::to_string(&self.message)
+                    .map(Into::into)
+                    .map_err(|err| tracing::error!("Falha ao codificar evento: {err}"))
+                    .ok()
+            })
+            .clone()
+    }
+}
+
+#[derive(Clone)]
+pub struct Events(broadcast::Sender<Arc<Frame>>);
+
+impl Events {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<Frame>> {
+        self.0.subscribe()
+    }
+
+    pub fn send(
+        &self,
+        message: WsMessage,
+    ) -> Result<usize, broadcast::error::SendError<Arc<Frame>>> {
+        self.0.send(Arc::new(Frame {
+            message,
+            text: OnceLock::new(),
+        }))
+    }
+}
 
 /// Trabalho do consumidor de auditoria dos comandos ao vivo.
 enum Audit {
@@ -26,7 +65,7 @@ pub struct AppState {
     pub active_setlist: Arc<RwLock<Option<Setlist>>>,
     pub outputs: Arc<RwLock<OutputsConfig>>,
     pub connections: Arc<RwLock<Vec<ClientConnection>>>,
-    pub broadcast_tx: broadcast::Sender<WsMessage>,
+    pub broadcast_tx: Events,
     pub db: Option<Arc<tokio::sync::Mutex<op_db::Database>>>,
     pub http_client: reqwest::Client,
     pub updater: crate::updater::SharedUpdater,
@@ -40,7 +79,7 @@ impl AppState {
         outputs: OutputsConfig,
         mut db: Option<op_db::Database>,
     ) -> Self {
-        let (broadcast_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let broadcast_tx = Events(broadcast::channel(BROADCAST_CAPACITY).0);
         let sample_media = create_sample_media();
 
         let mut initial_setlist = Setlist {
