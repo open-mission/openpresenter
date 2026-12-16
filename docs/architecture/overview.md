@@ -157,3 +157,5 @@ As conexões compartilham eventos imutáveis com serialização sob demanda. Cad
 ## Leitura do catálogo
 
 A migração 0014 indexa títulos com NOCASE. A rota de músicas usa uma conexão somente leitura em arquivos WAL, com reserva na conexão principal, e executa SQL no pool bloqueante.
+
+O painel tenta enviar comandos de apresentação por WebSocket. Se não houver conexão aberta ou o envio lançar erro, usa HTTP. O retorno de send indica aceitação local, sem confirmação remota.
