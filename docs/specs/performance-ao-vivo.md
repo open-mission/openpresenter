@@ -7,3 +7,5 @@ Cada ping deve retornar apenas à origem. Após atraso no canal, o cliente deve 
 A listagem em banco de arquivo deve funcionar com o mutex de escrita ocupado. Usar leitor somente leitura e manter a conexão original como reserva para bancos em memória. Para testes offline, localizar o acervo do repositório ao executar na pasta do crate.
 
 Cada comando com duas rotas deve usar WebSocket aberto ou recorrer ao HTTP se o envio local não for possível. Preservar os comandos exclusivamente HTTP. Evitar cópias de slides não selecionados. Clientes que solicitam timer compacto devem receber apenas o timer nos pulsos, preservando snapshots e o protocolo anterior para os demais.
+
+Alterar somente a lista deve evitar o reenvio da apresentação. Trocar de slide deve consultar apenas os metadados necessários e respeitar o fundo, a duração e a mensagem do timer. Evitar escrever em setlists inativas. Permitir ao navegador adiar a pintura de cards fora da tela sem retirar botões da navegação por teclado.

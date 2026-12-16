@@ -636,6 +636,8 @@
 
   {#snippet songCard(song: SongSummary)}
     <article
+      style:content-visibility={songs.length > 100 ? "auto" : undefined}
+      style:contain-intrinsic-block-size={songs.length > 100 ? "auto 120px" : undefined}
       class="rounded-lg border border-border bg-card hover:bg-muted/35 transition-all flex flex-col justify-between group {viewingSong?.id === song.id ? 'ring-1 ring-primary border-primary bg-primary/10' : ''}"
     >
       <button

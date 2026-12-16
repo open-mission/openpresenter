@@ -879,8 +879,11 @@ impl Database {
 
         // Se estiver marcando como ativa, desmarca as outras
         if setlist.is_active {
-            tx.execute("UPDATE setlists SET is_active = 0", [])
-                .map_err(DbError::Write)?;
+            tx.execute(
+                "UPDATE setlists SET is_active = 0 WHERE is_active = 1 AND id <> ?1",
+                [&setlist.id],
+            )
+            .map_err(DbError::Write)?;
         }
 
         tx.execute(

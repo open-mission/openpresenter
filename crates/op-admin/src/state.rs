@@ -274,9 +274,7 @@ impl AppState {
         // Atualiza a setlist em memória e banco
         self.sync_active_setlist_items(&all_items).await;
 
-        let pres = self.presentation.read().await.clone();
-        let _ = self.broadcast_tx.send(WsMessage::SyncState {
-            presentation: pres,
+        let _ = self.broadcast_tx.send(WsMessage::MediaItemsUpdated {
             media_items: all_items,
         });
     }
@@ -287,31 +285,31 @@ impl AppState {
         let original_len = items.len();
         items.retain(|m| m.id != item_id);
         let removed = items.len() < original_len;
+        if !removed {
+            return false;
+        }
         let all_items = items.clone();
         drop(items);
 
-        if removed {
-            // Se o item removido estava sendo apresentado, encerra a apresentação
-            let mut pres = self.presentation.write().await;
-            if pres.active_media_id.as_deref() == Some(item_id) {
-                pres.active_media_id = None;
-                pres.active_slide_index = None;
-                pres.display_mode = DisplayMode::ClearText;
-                pres.wallpaper_path = pres.setlist_wallpaper_path.clone();
-                pres.wallpaper_mode = pres.setlist_wallpaper_mode.clone();
-            }
-            let updated_pres = pres.clone();
-            drop(pres);
-
-            self.sync_active_setlist_items(&all_items).await;
-
-            let _ = self.broadcast_tx.send(WsMessage::SyncState {
-                presentation: updated_pres,
-                media_items: all_items,
-            });
+        // Se o item removido estava sendo apresentado, encerra a apresentação
+        let mut pres = self.presentation.write().await;
+        if pres.active_media_id.as_deref() == Some(item_id) {
+            pres.active_media_id = None;
+            pres.active_slide_index = None;
+            pres.display_mode = DisplayMode::ClearText;
+            pres.wallpaper_path = pres.setlist_wallpaper_path.clone();
+            pres.wallpaper_mode = pres.setlist_wallpaper_mode.clone();
         }
+        let updated_pres = pres.clone();
+        drop(pres);
 
-        removed
+        self.sync_active_setlist_items(&all_items).await;
+
+        let _ = self.broadcast_tx.send(WsMessage::SyncState {
+            presentation: updated_pres,
+            media_items: all_items,
+        });
+        true
     }
 
     /// Limpa todos os itens da setlist ativa.
@@ -356,38 +354,28 @@ impl AppState {
 
         self.sync_active_setlist_items(&items).await;
 
-        let pres = self.presentation.read().await.clone();
-        let _ = self.broadcast_tx.send(WsMessage::SyncState {
-            presentation: pres,
-            media_items: items,
-        });
+        let _ = self
+            .broadcast_tx
+            .send(WsMessage::MediaItemsUpdated { media_items: items });
     }
 
     /// Renomeia um item da setlist ativa.
     pub async fn rename_media_item(&self, item_id: &str, new_title: &str) -> bool {
         let mut items = self.media_items.write().await;
-        let mut found = false;
-        for item in items.iter_mut() {
-            if item.id == item_id {
-                item.title = new_title.to_string();
-                found = true;
-                break;
-            }
+        let Some(item) = items.iter_mut().find(|item| item.id == item_id) else {
+            return false;
+        };
+        if item.title == new_title {
+            return true;
         }
+        new_title.clone_into(&mut item.title);
         let all_items = items.clone();
         drop(items);
-
-        if found {
-            self.sync_active_setlist_items(&all_items).await;
-
-            let pres = self.presentation.read().await.clone();
-            let _ = self.broadcast_tx.send(WsMessage::SyncState {
-                presentation: pres,
-                media_items: all_items,
-            });
-        }
-
-        found
+        self.sync_active_setlist_items(&all_items).await;
+        let _ = self.broadcast_tx.send(WsMessage::MediaItemsUpdated {
+            media_items: all_items,
+        });
+        true
     }
 
     /// Troca a Setlist ativa.
@@ -484,7 +472,7 @@ impl AppState {
     async fn sync_active_setlist_items(&self, items: &[MediaItem]) {
         let mut active = self.active_setlist.write().await;
         if let Some(ref mut s) = *active {
-            s.items = items.to_vec();
+            items.clone_into(&mut s.items);
             if let Some(ref db_opt) = self.db {
                 let mut db = db_opt.lock().await;
                 let _ = db.save_setlist(s);
@@ -494,57 +482,55 @@ impl AppState {
 
     /// Dispara um slide específico de uma mídia para o modo ao vivo.
     pub async fn select_slide(&self, media_id: String, slide_index: usize) -> PresentationState {
-        let media_item = {
-            let items = self.media_items.read().await;
-            items.iter().find(|m| m.id == media_id).cloned()
+        // Não duplicar todas as letras ao avançar um único slide.
+        enum Background {
+            Lyrics,
+            Setlist,
+            Timer(i64, String, Option<String>),
+        }
+        let background = |item: &MediaItem| match item.kind {
+            MediaKind::Timer => {
+                let slide = item.slides.get(slide_index).or_else(|| item.slides.first());
+                let duration = slide
+                    .and_then(|s| s.content.trim().parse().ok())
+                    .unwrap_or(300);
+                Background::Timer(
+                    duration,
+                    item.title.clone(),
+                    slide.and_then(|s| s.lower_content.clone()),
+                )
+            }
+            MediaKind::Image | MediaKind::Video | MediaKind::Audio => Background::Setlist,
+            _ => Background::Lyrics,
         };
-
+        let selected = self
+            .media_items
+            .read()
+            .await
+            .iter()
+            .find(|m| m.id == media_id)
+            .map(background);
         let mut state = self.presentation.write().await;
         if state.quick_media.as_ref().is_some_and(|q| q.id != media_id) {
             state.quick_media = None;
         }
-
-        let media = media_item.or_else(|| {
-            state
-                .quick_media
-                .as_ref()
-                .filter(|m| m.id == media_id)
-                .cloned()
-        });
-
-        if let Some(ref m) = media {
-            if m.kind == MediaKind::Timer {
-                let dur = m
-                    .slides
-                    .get(slide_index)
-                    .or_else(|| m.slides.first())
-                    .and_then(|s| s.content.trim().parse::<i64>().ok())
-                    .unwrap_or(300);
-                state.timer.duration_seconds = dur;
-                state.timer.remaining_seconds = dur;
-                state.timer.label = Some(m.title.clone());
-                state.timer.stage_message = m
-                    .slides
-                    .get(slide_index)
-                    .or_else(|| m.slides.first())
-                    .and_then(|s| s.lower_content.clone());
-                state.timer.running = true;
-                state.timer.allow_overtime = false;
-                state.wallpaper_path = state.setlist_wallpaper_path.clone();
-                state.wallpaper_mode = state.setlist_wallpaper_mode.clone();
-            } else if m.kind == MediaKind::Image
-                || m.kind == MediaKind::Video
-                || m.kind == MediaKind::Audio
-            {
-                state.wallpaper_path = state.setlist_wallpaper_path.clone();
-                state.wallpaper_mode = state.setlist_wallpaper_mode.clone();
-            } else {
-                state.wallpaper_path = state.lyrics_background_path.clone();
-                state.wallpaper_mode = state.lyrics_background_mode.clone();
-            }
-        } else {
+        let selected = selected
+            .or_else(|| state.quick_media.as_ref().map(background))
+            .unwrap_or(Background::Lyrics);
+        if matches!(selected, Background::Lyrics) {
             state.wallpaper_path = state.lyrics_background_path.clone();
             state.wallpaper_mode = state.lyrics_background_mode.clone();
+        } else {
+            state.wallpaper_path = state.setlist_wallpaper_path.clone();
+            state.wallpaper_mode = state.setlist_wallpaper_mode.clone();
+        }
+        if let Background::Timer(duration, title, message) = selected {
+            state.timer.duration_seconds = duration;
+            state.timer.remaining_seconds = duration;
+            state.timer.label = Some(title);
+            state.timer.stage_message = message;
+            state.timer.running = true;
+            state.timer.allow_overtime = false;
         }
 
         state.active_media_id = Some(media_id);
