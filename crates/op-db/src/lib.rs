@@ -66,7 +66,7 @@ pub struct Database {
 
 impl Database {
     /// Número total de migrações registradas.
-    pub const MIGRATIONS_COUNT: u32 = 13;
+    pub const MIGRATIONS_COUNT: u32 = 14;
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
@@ -86,6 +86,7 @@ impl Database {
                 "../migrations/0012_team_member_remote_access.sql"
             )),
             M::up(include_str!("../migrations/0013_song_audio_url.sql")),
+            M::up(include_str!("../migrations/0014_single_active_setlist.sql")),
         ])
     }
 
@@ -2778,7 +2779,7 @@ mod tests {
         let path = dir.path().join("open-presenter.db");
         let db = Database::open(&path).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -2811,11 +2812,11 @@ mod tests {
     }
 
     #[test]
-    fn open_creates_schema_v13_with_song_audio() {
+    fn open_creates_schema_with_song_audio() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -3063,7 +3064,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let meta = db.load_meta().unwrap().unwrap();
         assert_eq!(meta.first_run_at, ts(2026, 10, 28, 10, 0));
         let count: i64 = db
@@ -3377,6 +3378,32 @@ mod tests {
         assert!(db.delete_song("song-123").unwrap());
         assert!(db.get_song("song-123").unwrap().is_none());
         assert!(db.search_songs("porque").unwrap().is_empty());
+    }
+
+    #[test]
+    fn upgrades_and_restores_legacy_setlist_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        for active in [0, 1] {
+            let path = dir.path().join(format!("old-{active}.db"));
+            let old = Database::open(&path).unwrap();
+            old.conn
+                .execute_batch("DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
+                .unwrap();
+            for id in ["b", "a", "c"] {
+                old.conn.execute("INSERT INTO setlists(id,title,is_active,created_at,updated_at) VALUES (?1,?1,?2,'',?3)",rusqlite::params![id,active,if id=="c"{"1"}else{"2"}]).unwrap();
+            }
+            drop(old);
+            let mut restored = Database::open(&dir.path().join("restore.db")).unwrap();
+            restored.restore_from_file(&path).unwrap();
+            assert_eq!(restored.count_setlists().unwrap(), 3);
+            assert_eq!(restored.get_active_setlist().unwrap().unwrap().id, "a");
+            assert!(
+                restored
+                    .conn
+                    .execute("UPDATE setlists SET is_active=1 WHERE id='b'", [])
+                    .is_err()
+            );
+        }
     }
 
     #[test]
