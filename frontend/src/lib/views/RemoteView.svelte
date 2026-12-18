@@ -33,8 +33,10 @@
   import {
     remoteAuthStore,
     remoteOperatorUnlockedStore,
-    getStoredRemoteSession,
-    getStoredOperatorUnlocked,
+    remoteSessionCheckedStore,
+    restoreRemoteSession,
+    logoutRemoteSession,
+    fetchAuthSession,
     clearRemoteSession,
     setOperatorUnlocked,
     saveRemoteSession,
@@ -43,7 +45,7 @@
     fetchJsonWithError,
     getStoredSafeDispatch,
     setStoredSafeDispatch,
-    verifyRemoteOperatorPin,
+    pairRemoteOperator,
     extractSongSlides,
     triggerHaptic,
   } from '$lib/remoteData';
@@ -287,10 +289,10 @@
     }
   });
 
-  // 2. Restringe apenas Músicas e Bíblia a operadores; Setlist permanece em Modo Consulta
+  // 2. As abas de projeção exigem pareamento com a mesa.
   $effect(() => {
     if (!$remoteAuthStore) return;
-    if (!canControlRemote && (activeTab === 'songs' || activeTab === 'bible')) {
+    if (!canControlRemote && (activeTab === 'songs' || activeTab === 'bible' || activeTab === 'setlist')) {
       activeTab = 'home';
     }
   });
@@ -298,11 +300,11 @@
   // 3. Carga inicial pós-login (guarded por flags attempted)
   $effect(() => {
     if (!$remoteAuthStore) return;
-    if (!teamAttempted) {
+    if (!teamAttempted && $remoteAuthStore.member_id !== 'operator-guest') {
       teamAttempted = true;
       void loadTeamRoster();
     }
-    if (!setlistsAttempted) {
+    if (canControlRemote && !setlistsAttempted) {
       setlistsAttempted = true;
       void loadSetlistsAndActive();
     }
@@ -322,7 +324,7 @@
 
   // 5. Atualiza via WebSocket ou quando active_setlist_id mudar de fato (nunca 1x/s)
   $effect(() => {
-    if (!$remoteAuthStore) return;
+    if (!$remoteAuthStore || !canControlRemote) return;
     const activeId = $presentationState.active_setlist_id;
     const wsSetlist = $activeSetlist;
 
@@ -348,18 +350,12 @@
   onMount(() => {
     initAppTheme();
 
-    if (!$remoteAuthStore) {
-      const stored = getStoredRemoteSession();
-      if (stored) remoteAuthStore.set(stored);
-    }
-    if (!$remoteOperatorUnlockedStore) {
-      const unlocked = getStoredOperatorUnlocked();
-      if (unlocked) remoteOperatorUnlockedStore.set(true);
-    }
-
-    initWebSocket('remote');
-
+    const controller = new AbortController();
+    void restoreRemoteSession({ signal: controller.signal }).then(({ authenticated }) => {
+      if (authenticated && !controller.signal.aborted) initWebSocket('remote');
+    });
     return () => {
+      controller.abort();
       if (songSearchTimeout) clearTimeout(songSearchTimeout);
       songsAbortController?.abort();
       bibleAbortController?.abort();
@@ -369,6 +365,9 @@
 
   function resetTransientState() {
     activeTab = 'home';
+    activeSetlistData = null;
+    activeRoster = null;
+    songs = [];
     selectedSong = null;
     expandedSetlistItemId = null;
     songSearchQuery = '';
@@ -385,13 +384,31 @@
     lastSyncedSetlistId = undefined;
   }
 
+  $effect(() => {
+    if (!$isWsConnected || !$remoteAuthStore) return;
+    const controller = new AbortController();
+    void fetchAuthSession(controller.signal).then(session => {
+      if (controller.signal.aborted) return;
+      if (session.role === 'anonymous' || session.role === 'viewer') {
+        closeWebSocket();
+        resetTransientState();
+        clearRemoteSession();
+        notifyError('Acesso encerrado', 'Entre novamente ou solicite outro código na mesa.');
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) notifyError('Não foi possível consultar a sessão.');
+    });
+    return () => controller.abort();
+  });
+
   function handleLogout() {
+    closeWebSocket();
     resetTransientState();
-    clearRemoteSession();
+    void logoutRemoteSession();
   }
 
   function handleNavigateTab(tab: RemoteTab) {
-    if (!canControlRemote && (tab === 'songs' || tab === 'bible')) {
+    if (!canControlRemote && (tab === 'songs' || tab === 'bible' || tab === 'setlist')) {
       openOperatorPinModal();
       return;
     }
@@ -416,7 +433,7 @@
     isVerifyingOperatorPin = true;
     operatorPinError = '';
 
-    const result = await verifyRemoteOperatorPin(operatorPinInput);
+    const result = await pairRemoteOperator(operatorPinInput);
     isVerifyingOperatorPin = false;
 
     if (!result.ok) {
@@ -424,6 +441,8 @@
       return;
     }
 
+    closeWebSocket();
+    initWebSocket('remote');
     setOperatorUnlocked(true);
     closeOperatorPinModal();
     notifySuccess('Controle liberado', 'Modo de operação completo ativo neste dispositivo.');
@@ -441,11 +460,11 @@
           return (await r.json()) as ServiceRoster | null;
         }),
         fetchJsonWithError<TeamDepartment[]>(
-          '/api/teams/departments',
+          '/api/auth/departments',
           'Falha ao carregar departamentos.'
         ),
         fetchJsonWithError<TeamMember[]>(
-          '/api/teams/members',
+          '/api/auth/members',
           'Falha ao carregar voluntários.'
         ),
       ]);
@@ -825,8 +844,11 @@
   }
 </script>
 
-{#if !$remoteAuthStore}
+{#if !$remoteSessionCheckedStore}
+  <p class="p-4 text-sm text-muted-foreground" role="status">Consultando sessão…</p>
+{:else if !$remoteAuthStore}
   <RemoteLogin onLoginSuccess={() => {
+    initWebSocket('remote');
     teamAttempted = false;
     setlistsAttempted = false;
   }} />
@@ -892,10 +914,7 @@
             onRetryTeam={() => void loadTeamRoster()}
             onNavigateTab={handleNavigateTab}
             onOpenPinModal={openOperatorPinModal}
-            onLockOperatorPin={() => {
-              setOperatorUnlocked(false);
-              notifySuccess('Controle bloqueado', 'Modo Consulta restaurado.');
-            }}
+            onLockOperatorPin={handleLogout}
           />
         {:else if activeTab === 'setlist'}
           <RemoteSetlistTab

@@ -118,7 +118,7 @@
         >
           <span class="flex items-center gap-2">
             <KeyRound size={15} class="text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-            <span>Desbloquear controle remoto com PIN</span>
+            <span>Parear controle com a mesa</span>
           </span>
           <ArrowRight size={15} class="text-muted-foreground" aria-hidden="true" />
         </button>

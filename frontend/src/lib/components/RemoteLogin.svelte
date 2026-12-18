@@ -18,8 +18,8 @@
   } from 'lucide-svelte';
   import type { TeamMember, TeamDepartment } from '$lib/types';
   import { formatMemberRoleLabel } from '$lib/teams';
-  import { saveRemoteSession, setOperatorUnlocked } from '$lib/remoteAuth';
-  import { fetchJsonWithError, getInitials, verifyRemoteOperatorPin } from '$lib/remoteData';
+  import { createGuestOperatorSession, loginWithMember } from '$lib/remoteAuth';
+  import { fetchJsonWithError, getInitials, pairRemoteOperator } from '$lib/remoteData';
   import { initAppTheme, setTheme, themeStore } from '$lib/settings';
   import RemoteDialog from '$lib/components/remote/RemoteDialog.svelte';
 
@@ -40,8 +40,9 @@
   let pinInput = $state('');
   let pinError = $state('');
   let showMemberPin = $state(false);
+  let isSubmittingMember = $state(false);
 
-  // Modal de acesso de operador convidado
+  // Modal de acesso de operador convidado via código temporário de pareamento
   let isOperatorModalOpen = $state(false);
   let guestOperatorPin = $state('');
   let guestPinError = $state('');
@@ -87,9 +88,12 @@
     loadError = null;
     try {
       const [mems, depts] = await Promise.all([
-        fetchJsonWithError<TeamMember[]>('/api/teams/members', 'Não foi possível carregar os voluntários.'),
+        fetchJsonWithError<TeamMember[]>(
+          '/api/auth/members',
+          'Não foi possível carregar os voluntários.'
+        ),
         fetchJsonWithError<TeamDepartment[]>(
-          '/api/teams/departments',
+          '/api/auth/departments',
           'Não foi possível carregar os departamentos.'
         ).catch(() => [] as TeamDepartment[]),
       ]);
@@ -116,29 +120,40 @@
     pinInput = '';
     pinError = '';
     showMemberPin = false;
+    isSubmittingMember = false;
   }
 
   function closeMemberDialog() {
     selectedMember = null;
     pinInput = '';
     pinError = '';
+    isSubmittingMember = false;
   }
 
-  function handleSubmitMemberAuth(e?: SubmitEvent) {
+  async function handleSubmitMemberAuth(e?: SubmitEvent) {
     if (e) e.preventDefault();
-    if (!selectedMember) return;
+    if (!selectedMember || isSubmittingMember) return;
 
-    if (selectedMember.pin && selectedMember.pin.trim() !== '') {
-      if (pinInput.trim() !== selectedMember.pin.trim()) {
-        pinError = 'PIN incorreto. Tente novamente ou fale com o líder da equipe.';
-        return;
-      }
+    const cleanPin = selectedMember.has_pin ? pinInput.trim() : '';
+    if (selectedMember.has_pin && !cleanPin) {
+      pinError = 'Digite seu PIN pessoal para continuar.';
+      return;
     }
 
-    saveRemoteSession(selectedMember);
-    setOperatorUnlocked(selectedMember.can_control_remote);
-    closeMemberDialog();
-    onLoginSuccess?.();
+    isSubmittingMember = true;
+    pinError = '';
+    try {
+      await loginWithMember(selectedMember.id, cleanPin);
+      closeMemberDialog();
+      onLoginSuccess?.();
+    } catch (err) {
+      pinError =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível validar seu acesso. Tente novamente.';
+    } finally {
+      isSubmittingMember = false;
+    }
   }
 
   function openGuestOperatorModal() {
@@ -146,41 +161,31 @@
     guestOperatorPin = '';
     guestPinError = '';
     showGuestPin = false;
+    isVerifyingPin = false;
   }
 
   function closeGuestOperatorModal() {
     isOperatorModalOpen = false;
     guestOperatorPin = '';
     guestPinError = '';
+    isVerifyingPin = false;
   }
 
   async function handleGuestOperatorLogin(e?: SubmitEvent) {
     if (e) e.preventDefault();
+    if (isVerifyingPin) return;
     isVerifyingPin = true;
     guestPinError = '';
 
-    const verification = await verifyRemoteOperatorPin(guestOperatorPin);
+    const verification = await pairRemoteOperator(guestOperatorPin);
     isVerifyingPin = false;
 
     if (!verification.ok) {
-      guestPinError = verification.error || 'PIN incorreto.';
+      guestPinError = verification.error || 'Código de pareamento inválido ou expirado.';
       return;
     }
 
-    const now = new Date().toISOString();
-    const guestSession: TeamMember = {
-      id: 'operator-guest',
-      name: 'Operador da Mesa',
-      role: 'leader',
-      color: '#047857',
-      department_ids: ['projecao'],
-      can_control_remote: true,
-      is_active: true,
-      created_at: now,
-      updated_at: now,
-    };
-    saveRemoteSession(guestSession);
-    setOperatorUnlocked(true);
+    createGuestOperatorSession('operator');
     closeGuestOperatorModal();
     onLoginSuccess?.();
   }
@@ -324,7 +329,7 @@
                   <span class="font-bold text-sm text-foreground truncate">
                     {member.name}
                   </span>
-                  {#if member.pin && member.pin.trim() !== ''}
+                  {#if member.has_pin}
                     <Lock size={13} class="text-muted-foreground shrink-0" aria-label="Requer PIN" />
                   {/if}
                 </span>
@@ -334,11 +339,6 @@
                 </span>
 
                 <span class="flex flex-wrap items-center gap-1.5 mt-1.5">
-                  {#if member.can_control_remote}
-                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-600/35 dark:border-emerald-500/40">
-                      Operador
-                    </span>
-                  {/if}
                   {#each member.department_ids.slice(0, 2) as dId (dId)}
                     {@const deptName = departmentMap.get(dId)}
                     {#if deptName}
@@ -387,7 +387,7 @@
   open={Boolean(selectedMember)}
   title={selectedMember?.name || 'Acessar conta'}
   subtitle={selectedMember
-    ? selectedMember.pin && selectedMember.pin.trim() !== ''
+    ? selectedMember.has_pin
       ? 'Digite seu PIN pessoal de acesso'
       : 'Confirme para entrar neste perfil'
     : undefined}
@@ -407,13 +407,12 @@
         <div class="min-w-0">
           <p class="text-sm font-bold text-foreground truncate">{selectedMember.name}</p>
           <p class="text-xs text-muted-foreground">
-            {formatMemberRoleLabel(selectedMember.role)}
-            {selectedMember.can_control_remote ? ' • Permissão de Operador' : ' • Modo Consulta'}
+            {formatMemberRoleLabel(selectedMember.role)} • Modo Consulta
           </p>
         </div>
       </div>
 
-      {#if selectedMember.pin && selectedMember.pin.trim() !== ''}
+      {#if selectedMember.has_pin}
         <div class="space-y-1.5">
           <label for="member-pin-input" class="block text-xs font-semibold text-foreground">
             PIN de acesso pessoal
@@ -424,6 +423,7 @@
               data-autofocus
               type={showMemberPin ? 'text' : 'password'}
               inputmode="numeric"
+              maxlength="8"
               bind:value={pinInput}
               placeholder="Digite seu PIN numérico"
               autocomplete="one-time-code"
@@ -442,20 +442,21 @@
               {/if}
             </button>
           </div>
-          {#if pinError}
-            <p
-              role="alert"
-              class="text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5 pt-1 font-medium"
-            >
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span>{pinError}</span>
-            </p>
-          {/if}
         </div>
       {:else}
         <p class="text-xs text-muted-foreground leading-relaxed">
           Este perfil não possui PIN pessoal. Confirme que você deseja abrir a sessão de
-          <strong class="text-foreground">{selectedMember.name}</strong> neste dispositivo.
+          <strong class="text-foreground">{selectedMember.name}</strong> neste dispositivo para consultar sua escala.
+        </p>
+      {/if}
+
+      {#if pinError}
+        <p
+          role="alert"
+          class="text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5 font-medium"
+        >
+          <AlertTriangle size={14} class="shrink-0" aria-hidden="true" />
+          <span>{pinError}</span>
         </p>
       {/if}
 
@@ -463,38 +464,43 @@
         <button
           type="button"
           onclick={closeMemberDialog}
-          class="flex-1 min-h-11 rounded-xl bg-secondary hover:bg-muted border border-border text-foreground text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          disabled={isSubmittingMember}
+          class="flex-1 min-h-11 rounded-xl bg-secondary hover:bg-muted border border-border text-foreground text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer disabled:opacity-50"
         >
           Cancelar
         </button>
         <button
           type="submit"
-          class="flex-1 min-h-11 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          disabled={isSubmittingMember}
+          class="flex-1 min-h-11 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
         >
-          {selectedMember.pin && selectedMember.pin.trim() !== '' ? 'Validar e Entrar' : 'Confirmar Acesso'}
+          {#if isSubmittingMember}
+            <Loader2 size={15} class="animate-spin" aria-hidden="true" />
+          {/if}
+          <span>{selectedMember.has_pin ? 'Validar e Entrar' : 'Confirmar Acesso'}</span>
         </button>
       </div>
     </form>
   {/if}
 </RemoteDialog>
 
-<!-- Modal 2: Operador Convidado -->
+<!-- Modal 2: Operador Convidado (Código Temporário de Pareamento) -->
 <RemoteDialog
   open={isOperatorModalOpen}
   title="Operador da Mesa"
-  description="Insira o PIN de operador configurado no OpenPresenter para liberar o controle completo de projeção."
+  description="Insira o código temporário de 6 dígitos gerado na tela de compartilhamento do OpenPresenter para liberar o controle completo de projeção."
   closeLabel="Fechar modal de operador"
   onclose={closeGuestOperatorModal}
 >
   <form onsubmit={handleGuestOperatorLogin} class="p-4 space-y-4">
     <div class="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-600/35 dark:border-emerald-500/40 rounded-xl p-3">
       <ShieldCheck size={16} class="shrink-0" aria-hidden="true" />
-      <span>Modo indicado para aparelhos compartilhados da mesa técnica ou liderança.</span>
+      <span>Código temporário exibido no compartilhamento da mesa técnica.</span>
     </div>
 
     <div class="space-y-1.5">
       <label for="guest-operator-pin" class="block text-xs font-semibold text-foreground">
-        PIN do Operador Geral
+        Código de Pareamento (6 dígitos)
       </label>
       <div class="relative">
         <input
@@ -502,15 +508,17 @@
           data-autofocus
           type={showGuestPin ? 'text' : 'password'}
           inputmode="numeric"
-          bind:value={guestOperatorPin}
-          placeholder="Digite o PIN do operador"
+          maxlength="6"
+          value={guestOperatorPin}
+          oninput={(e) => (guestOperatorPin = e.currentTarget.value.replace(/\D/g, '').slice(0, 6))}
+          placeholder="Digite os 6 dígitos"
           autocomplete="one-time-code"
           class="w-full h-12 bg-background border border-border rounded-xl px-4 pr-12 text-center text-base sm:text-lg tracking-widest text-foreground font-mono placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
         />
         <button
           type="button"
           onclick={() => (showGuestPin = !showGuestPin)}
-          aria-label={showGuestPin ? 'Ocultar PIN do operador' : 'Mostrar PIN do operador'}
+          aria-label={showGuestPin ? 'Ocultar código de pareamento' : 'Mostrar código de pareamento'}
           class="h-10 w-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
         >
           {#if showGuestPin}
@@ -536,7 +544,8 @@
       <button
         type="button"
         onclick={closeGuestOperatorModal}
-        class="flex-1 min-h-11 rounded-xl bg-secondary hover:bg-muted border border-border text-foreground text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+        disabled={isVerifyingPin}
+        class="flex-1 min-h-11 rounded-xl bg-secondary hover:bg-muted border border-border text-foreground text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer disabled:opacity-50"
       >
         Cancelar
       </button>
@@ -548,7 +557,7 @@
         {#if isVerifyingPin}
           <Loader2 size={15} class="animate-spin" aria-hidden="true" />
         {/if}
-        <span>Acessar</span>
+        <span>Parear e Acessar</span>
       </button>
     </div>
   </form>

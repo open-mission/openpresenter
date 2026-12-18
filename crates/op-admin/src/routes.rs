@@ -1,3 +1,5 @@
+mod setlists;
+use crate::live::LiveCommand;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -9,11 +11,11 @@ use op_core::{
     BackupExportOptions, BackupInspectResult, BackupRestoreResult, BibleBook, BibleSearchResult,
     BibleVerse, BibleVersionSummary, DisplayMode, MediaItem, OnlineLyricHit, OutputKind,
     OutputsConfig, ParsedReference, PresentationState, ServiceRoster, ServiceRosterItem,
-    ServiceRosterSummary, Setlist, SetlistSummary, Song, SongSummary, TeamDepartment, TeamMember,
-    UpsertServiceRoster, UpsertServiceRosterItem, UpsertTeamDepartment, UpsertTeamMember, VERSION,
-    WsMessage,
+    ServiceRosterSummary, Song, SongSummary, TeamDepartment, TeamMember, UpsertServiceRoster,
+    UpsertServiceRosterItem, UpsertTeamDepartment, UpsertTeamMember, VERSION, WsMessage,
 };
 use serde::{Deserialize, Serialize};
+use setlists::*;
 use std::{
     collections::HashSet,
     net::{IpAddr, Ipv4Addr},
@@ -729,7 +731,10 @@ async fn select_live_slide(
     Json(payload): Json<SelectSlideRequest>,
 ) -> Json<PresentationState> {
     let updated = state
-        .select_slide(payload.media_id, payload.slide_index)
+        .execute_live(
+            LiveCommand::Slide(payload.media_id, payload.slide_index),
+            None,
+        )
         .await;
     Json(updated)
 }
@@ -738,7 +743,9 @@ async fn set_display_mode(
     State(state): State<AppState>,
     Json(payload): Json<SetModeRequest>,
 ) -> Json<PresentationState> {
-    let updated = state.set_display_mode(payload.mode).await;
+    let updated = state
+        .execute_live(LiveCommand::Mode(payload.mode), None)
+        .await;
     Json(updated)
 }
 
@@ -759,7 +766,7 @@ pub struct SetWallpaperRequest {
 }
 
 async fn stop_presentation(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.stop_presentation().await;
+    let updated = state.execute_live(LiveCommand::Stop, None).await;
     Json(updated)
 }
 
@@ -783,7 +790,10 @@ async fn quick_present_media(
     Json(payload): Json<QuickMediaRequest>,
 ) -> Json<PresentationState> {
     let updated = state
-        .quick_present_media_with_slide(payload.item, payload.slide_index.unwrap_or(0))
+        .execute_live(
+            LiveCommand::Quick(payload.item, payload.slide_index.unwrap_or(0)),
+            None,
+        )
         .await;
     Json(updated)
 }
@@ -924,17 +934,17 @@ async fn get_timer(State(state): State<AppState>) -> Json<op_core::TimerState> {
 }
 
 async fn start_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.start_timer().await;
+    let updated = state.execute_live(LiveCommand::StartTimer, None).await;
     Json(updated)
 }
 
 async fn pause_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.pause_timer().await;
+    let updated = state.execute_live(LiveCommand::PauseTimer, None).await;
     Json(updated)
 }
 
 async fn reset_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.reset_timer().await;
+    let updated = state.execute_live(LiveCommand::ResetTimer, None).await;
     Json(updated)
 }
 
@@ -964,7 +974,9 @@ async fn set_stage_message(
     State(state): State<AppState>,
     Json(payload): Json<StageMessageRequest>,
 ) -> Json<PresentationState> {
-    let updated = state.set_stage_message(payload.message).await;
+    let updated = state
+        .execute_live(LiveCommand::Stage(payload.message), None)
+        .await;
     Json(updated)
 }
 
@@ -1004,6 +1016,9 @@ async fn get_app_setting(
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<Json<SettingResponse>, (StatusCode, String)> {
+    if key == "remote_operator_pin" {
+        return Err((StatusCode::NOT_FOUND, "Configuração indisponível".into()));
+    }
     let val = if let Some(ref db) = state.db {
         let db_guard = db.lock().await;
         db_guard
@@ -1020,6 +1035,9 @@ async fn save_app_setting(
     Path(key): Path<String>,
     Json(payload): Json<SaveSettingRequest>,
 ) -> Result<Json<SettingResponse>, (StatusCode, String)> {
+    if key == "remote_operator_pin" {
+        return Err((StatusCode::NOT_FOUND, "Configuração indisponível".into()));
+    }
     if let Some(ref db) = state.db {
         let db_guard = db.lock().await;
         db_guard
@@ -1289,22 +1307,14 @@ async fn get_songs(
     Query(query): Query<SongQuery>,
 ) -> Json<Vec<SongSummary>> {
     let q = query.q.unwrap_or_default();
-    let tag_filter = query.tag.filter(|t| !t.trim().is_empty());
-    let mut songs = if let Some(ref db) = state.db {
-        let db_guard = db.lock().await;
-        db_guard.search_songs(&q).unwrap_or_default()
+    let songs = if let Some(db) = &state.db {
+        db.lock()
+            .await
+            .search_songs_filtered(&q, query.tag.as_deref(), query.limit)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
-    if let Some(target_tag) = tag_filter {
-        songs.retain(|s| s.tags.iter().any(|t| t.eq_ignore_ascii_case(&target_tag)));
-    }
-    if let Some(lim) = query.limit
-        && lim > 0
-        && lim < songs.len()
-    {
-        songs.truncate(lim);
-    }
     Json(songs)
 }
 
@@ -1374,7 +1384,10 @@ async fn save_song(
 
     if payload.add_to_setlist || is_already_in_setlist {
         let media_item = payload.song.clone().into_media_item();
-        state.add_media_item(media_item).await;
+        state
+            .add_media_item(media_item)
+            .await
+            .map_err(setlist_error)?;
     }
 
     let details = format!("Música salva no catálogo: '{}'", payload.song.title);
@@ -1926,172 +1939,6 @@ async fn fetch_online_lyrics(
     }
 }
 
-async fn add_to_setlist(
-    State(state): State<AppState>,
-    Json(payload): Json<AddToSetlistPayload>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    if let Some(item) = payload.item {
-        let details = format!("Item '{}' adicionado à setlist", item.title);
-        state
-            .log_action("setlist_item_added", "setlists", &details, None)
-            .await;
-        state.add_media_item(item).await;
-        return Ok(StatusCode::OK);
-    }
-
-    if let Some(song_id) = payload.song_id {
-        let db = state.db.as_ref().ok_or((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Banco de dados indisponível".into(),
-        ))?;
-
-        let db_guard = db.lock().await;
-        match db_guard.get_song(&song_id) {
-            Ok(Some(song)) => {
-                let media_item = song.into_media_item();
-                drop(db_guard);
-                state.add_media_item(media_item).await;
-                return Ok(StatusCode::OK);
-            }
-            Ok(None) => return Err((StatusCode::NOT_FOUND, "Música não encontrada".into())),
-            Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-        }
-    }
-
-    Err((
-        StatusCode::BAD_REQUEST,
-        "Parâmetro 'song_id' ou 'item' obrigatório".into(),
-    ))
-}
-
-async fn list_setlists(State(state): State<AppState>) -> Json<Vec<SetlistSummary>> {
-    let db = match state.db.as_ref() {
-        Some(db) => db,
-        None => return Json(Vec::new()),
-    };
-    let db_guard = db.lock().await;
-    let list = db_guard.list_setlists().unwrap_or_default();
-    Json(list)
-}
-
-async fn save_setlist(
-    State(state): State<AppState>,
-    Json(setlist): Json<Setlist>,
-) -> Result<(StatusCode, Json<Setlist>), (StatusCode, String)> {
-    let db = state.db.as_ref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Banco de dados indisponível".into(),
-    ))?;
-    let mut db_guard = db.lock().await;
-    if let Err(e) = db_guard.save_setlist(&setlist) {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-    }
-    drop(db_guard);
-
-    if setlist.is_active {
-        state.switch_active_setlist(&setlist.id).await;
-    }
-
-    Ok((StatusCode::OK, Json(setlist)))
-}
-
-async fn get_setlist(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<Setlist>, (StatusCode, String)> {
-    let db = state.db.as_ref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Banco de dados indisponível".into(),
-    ))?;
-    let db_guard = db.lock().await;
-    match db_guard.get_setlist(&id) {
-        Ok(Some(s)) => Ok(Json(s)),
-        Ok(None) => Err((StatusCode::NOT_FOUND, "Setlist não encontrada".into())),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-    }
-}
-
-async fn delete_setlist(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let db = state.db.as_ref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Banco de dados indisponível".into(),
-    ))?;
-    let mut db_guard = db.lock().await;
-    match db_guard.delete_setlist(&id) {
-        Ok(true) => Ok(StatusCode::NO_CONTENT),
-        Ok(false) => Err((StatusCode::NOT_FOUND, "Setlist não encontrada".into())),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-    }
-}
-
-async fn activate_setlist(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<Setlist>, (StatusCode, String)> {
-    match state.switch_active_setlist(&id).await {
-        Some(s) => {
-            let details = format!("Setlist '{}' ativada", s.title);
-            state
-                .log_action("setlist_activated", "setlists", &details, None)
-                .await;
-            Ok(Json(s))
-        }
-        None => Err((StatusCode::NOT_FOUND, "Setlist não encontrada".into())),
-    }
-}
-
-async fn remove_setlist_item(
-    State(state): State<AppState>,
-    Json(payload): Json<RemoveItemPayload>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    if state.remove_media_item(&payload.item_id).await {
-        Ok(StatusCode::OK)
-    } else {
-        Err((
-            StatusCode::NOT_FOUND,
-            "Item não encontrado na setlist".into(),
-        ))
-    }
-}
-
-async fn clear_setlist_items(State(state): State<AppState>) -> StatusCode {
-    state.clear_active_setlist_items().await;
-    state
-        .log_action(
-            "setlist_cleared",
-            "setlists",
-            "Todos os itens da setlist foram removidos",
-            None,
-        )
-        .await;
-    StatusCode::OK
-}
-
-async fn reorder_setlist_items(
-    State(state): State<AppState>,
-    Json(payload): Json<ReorderItemsPayload>,
-) -> StatusCode {
-    state.reorder_media_items(payload.items).await;
-    StatusCode::OK
-}
-
-async fn rename_setlist_item(
-    State(state): State<AppState>,
-    Json(payload): Json<RenameItemPayload>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    if state
-        .rename_media_item(&payload.item_id, &payload.new_title)
-        .await
-    {
-        Ok(StatusCode::OK)
-    } else {
-        Err((StatusCode::NOT_FOUND, "Item não encontrado".into()))
-    }
-}
-
 async fn list_wallpapers() -> Json<Vec<WallpaperItem>> {
     let mut items = Vec::new();
     if let Ok(media_dir) = crate::session::resolve_media_dir() {
@@ -2233,6 +2080,39 @@ async fn delete_wallpaper(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn shared_media_path(
+    root: &std::path::Path,
+    candidate: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let file = candidate.canonicalize().ok()?;
+    (file.starts_with(root.canonicalize().ok()?)
+        && file.is_file()
+        && (is_image_file(&file) || is_audio_file(&file) || is_video_file(&file)))
+    .then_some(file)
+}
+
+#[test]
+fn shared_media_stays_inside_the_configured_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("media");
+    std::fs::create_dir(&root).unwrap();
+    let image = root.join("slide.jpg");
+    let notes = root.join("notes.txt");
+    let outside = dir.path().join("other.jpg");
+    for file in [&image, &notes, &outside] {
+        std::fs::write(file, []).unwrap();
+    }
+    assert!(shared_media_path(&root, &image).is_some());
+    assert!(shared_media_path(&root, &notes).is_none());
+    assert!(shared_media_path(&root, &outside).is_none());
+    #[cfg(unix)]
+    {
+        let link = root.join("link.jpg");
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        assert!(shared_media_path(&root, &link).is_none());
+    }
+}
+
 async fn serve_media_file(
     Path(subpath): Path<String>,
     req: axum::extract::Request,
@@ -2282,7 +2162,9 @@ async fn serve_media_file(
         media_dir.join("church_brand").join(&subpath),
     ];
 
-    let found_path = candidates.into_iter().find(|p| p.is_file());
+    let found_path = candidates
+        .iter()
+        .find_map(|p| shared_media_path(&media_dir, p));
 
     let file_path = match found_path {
         Some(p) => p,
@@ -2307,6 +2189,10 @@ async fn serve_media_file(
     let serve_file = tower_http::services::ServeFile::new(file_path);
     match serve_file.oneshot(req).await {
         Ok(mut resp) => {
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("sandbox"),
+            );
             resp.headers_mut().insert(
                 axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 axum::http::HeaderValue::from_static("*"),
@@ -3422,27 +3308,18 @@ async fn serve_external_file(
         }
     };
 
-    let file_path = folder_path.join(&clean_file);
-    if !file_path.exists() || !file_path.is_file() {
-        return (
-            StatusCode::NOT_FOUND,
-            [
-                (axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                (
-                    axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
-                    "GET, HEAD, OPTIONS",
-                ),
-                (axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS, "*"),
-            ],
-            "Arquivo não encontrado",
-        )
-            .into_response();
-    }
+    let Some(file_path) = shared_media_path(&folder_path, &folder_path.join(&clean_file)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
 
     use tower::ServiceExt;
     let serve_file = tower_http::services::ServeFile::new(file_path);
     match serve_file.oneshot(req).await {
         Ok(mut resp) => {
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("sandbox"),
+            );
             resp.headers_mut().insert(
                 axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 axum::http::HeaderValue::from_static("*"),
@@ -4380,12 +4257,26 @@ async fn list_service_rosters(State(state): State<AppState>) -> Json<Vec<Service
 }
 
 async fn get_active_service_roster(
+    access: Option<axum::Extension<crate::access::Access>>,
     State(state): State<AppState>,
 ) -> Result<Json<ServiceRoster>, StatusCode> {
     let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let db_guard = db.lock().await;
     match db_guard.get_active_service_roster() {
-        Ok(Some(roster)) => Ok(Json(roster)),
+        Ok(Some(mut roster)) => {
+            if let Some(axum::Extension(access)) = access
+                && access.role != crate::access::Role::Admin
+            {
+                roster.notes = None;
+                roster
+                    .items
+                    .retain(|item| Some(item.member_id.as_str()) == access.member());
+                if roster.items.is_empty() {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+            }
+            Ok(Json(roster))
+        }
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
@@ -4582,6 +4473,7 @@ pub struct UpdateRosterItemStatusPayload {
 }
 
 async fn update_service_roster_item_status(
+    access: Option<axum::Extension<crate::access::Access>>,
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
     Json(payload): Json<UpdateRosterItemStatusPayload>,
@@ -4592,6 +4484,27 @@ async fn update_service_roster_item_status(
     ))?;
 
     let mut db_guard = db.lock().await;
+    if let Some(axum::Extension(access)) = access
+        && access.role != crate::access::Role::Admin
+    {
+        let own = db_guard
+            .get_active_service_roster()
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Falha ao ler escala".into(),
+                )
+            })?
+            .is_some_and(|roster| {
+                roster.id == id
+                    && roster.items.iter().any(|item| {
+                        item.id == item_id && Some(item.member_id.as_str()) == access.member()
+                    })
+            });
+        if !own {
+            return Err((StatusCode::FORBIDDEN, "Participação indisponível".into()));
+        }
+    }
     match db_guard.update_service_roster_item_status(&id, &item_id, &payload.status) {
         Ok(true) => {
             let _ = state.broadcast_tx.send(WsMessage::TeamUpdated {

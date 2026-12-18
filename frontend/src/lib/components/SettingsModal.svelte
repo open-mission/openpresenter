@@ -418,7 +418,7 @@
     isLoadingFolders = true;
     foldersError = '';
     try {
-      const res = await fetch('/api/media-folders');
+      const res = await fetch('/api/media/folders');
       if (!res.ok) {
         foldersError = await readHttpError(res, 'Não foi possível carregar pastas vinculadas.');
         return;

@@ -3,9 +3,7 @@
     Crown,
     Edit2,
     KeyRound,
-    Lock,
     MessageCircle,
-    MonitorPlay,
     Phone,
     Plus,
     Search,
@@ -236,25 +234,7 @@
                 </span>
               {/if}
 
-              {#if member.can_control_remote}
-                <span
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35"
-                  title="Permissão para disparar projeções e slides no /remote"
-                >
-                  <MonitorPlay size={11} />
-                  <span>Controle Remoto</span>
-                </span>
-              {:else}
-                <span
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-muted-foreground border border-border"
-                  title="Apenas visualização da escala no /remote"
-                >
-                  <Lock size={11} />
-                  <span>Sem Controle</span>
-                </span>
-              {/if}
-
-              {#if member.pin}
+              {#if member.has_pin}
                 <span
                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/35"
                   title="Possui PIN numérico cadastrado"

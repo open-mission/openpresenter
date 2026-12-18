@@ -1,7 +1,10 @@
 //! Binário principal do servidor OpenPresenter (Rust + Axum).
 
+mod access;
 mod api_docs;
+mod api_error;
 pub mod backup;
+mod live;
 pub mod metrics;
 mod online_lyrics;
 pub mod process;
@@ -26,7 +29,7 @@ use tao::{
     event::{Event, StartCause},
     event_loop::{ControlFlow, EventLoopBuilder},
 };
-use tower_http::cors::{Any, CorsLayer};
+
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 #[cfg(feature = "tray")]
@@ -104,6 +107,18 @@ fn resolve_server_port(db_opt: Option<&Arc<tokio::sync::Mutex<op_db::Database>>>
         .unwrap_or(18080)
 }
 
+fn build_router(state: AppState) -> Router {
+    Router::new()
+        .merge(create_routes(state.clone()))
+        .merge(create_ws_router(state.clone()))
+        .merge(access::router(state.clone()))
+        .fallback(static_fallback_handler)
+        .layer(axum::middleware::from_fn(cors_header_middleware))
+        .layer(axum::middleware::from_fn_with_state(state, access::guard))
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
+        .layer(TraceLayer::new_for_http())
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     setup_macos_app_icon();
@@ -134,7 +149,7 @@ fn main() -> anyhow::Result<()> {
         OutputsConfig::default()
     };
 
-    let state = AppState::new(session.view, outputs, session.db);
+    let state = AppState::new(session.view, outputs, session.db)?;
     let db_ref = state.db.clone();
     let port = resolve_server_port(db_ref.as_ref());
     #[cfg(feature = "tray")]
@@ -149,19 +164,7 @@ fn main() -> anyhow::Result<()> {
 
     let server_rt = rt.clone();
     server_rt.spawn(async move {
-        let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any);
-
-        let app = Router::new()
-            .merge(create_routes(state_for_server.clone()))
-            .merge(create_ws_router(state_for_server.clone()))
-            .fallback(static_fallback_handler)
-            .layer(axum::middleware::from_fn(cors_header_middleware))
-            .layer(cors)
-            .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-            .layer(TraceLayer::new_for_http());
+        let app = build_router(state_for_server);
 
         let host_ip: std::net::IpAddr = std::env::var("HOST")
             .ok()
@@ -403,7 +406,24 @@ mod tests {
     use axum::http::StatusCode;
     use tower::ServiceExt;
 
-    fn mock_state() -> AppState {
+    fn local_router(state: AppState) -> Router {
+        build_router(state).layer(axum::middleware::from_fn(
+            |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+                request
+                    .extensions_mut()
+                    .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                        [127, 0, 0, 1],
+                        18080,
+                    ))));
+                request
+                    .headers_mut()
+                    .insert("host", "localhost:18080".parse().unwrap());
+                next.run(request).await
+            },
+        ))
+    }
+
+    pub(super) fn mock_state() -> AppState {
         let dummy_view = session::SessionView {
             app_version: op_core::VERSION.into(),
             tagline: "Projeção".into(),
@@ -420,13 +440,15 @@ mod tests {
             is_first_run: true,
         };
 
-        AppState::new(dummy_view, OutputsConfig::default(), None)
+        AppState::new(dummy_view, OutputsConfig::default(), None).unwrap()
     }
+
+    mod setlists;
 
     #[tokio::test]
     async fn status_endpoint_returns_json() {
         let state = mock_state();
-        let app = create_routes(state);
+        let app = build_router(state);
 
         let response = app
             .oneshot(
@@ -510,9 +532,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn websocket_snapshot_recovers_after_lag_and_keeps_next_event() {
+        use op_core::WsMessage;
+        let state = mock_state();
+        let (mut slow, _) = ws::subscribe_snapshot(&state).await;
+        for _ in 0..300 {
+            state.broadcast_tx.send(WsMessage::Ping).unwrap();
+        }
+        state.select_slide("song-1".into(), 1).await;
+        assert!(matches!(
+            slow.recv().await,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+        ));
+        let (mut events, [snapshot, _]) = ws::subscribe_snapshot(&state).await;
+        state.stop_presentation().await;
+        assert!(
+            matches!(snapshot,WsMessage::SyncState{presentation,..} if presentation.active_slide_index==Some(1))
+        );
+        assert!(
+            matches!(events.recv().await,Ok(WsMessage::StateUpdated{presentation}) if presentation.active_media_id.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn production_router_upgrades_websocket() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = build_router(mock_state());
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{addr}/ws"))
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    }
+
+    #[tokio::test]
     async fn fallback_serves_spa_routes() {
-        let uri: axum::http::Uri = "/public".parse().unwrap();
-        let resp = static_fallback_handler(uri).await;
+        let resp = build_router(mock_state())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/public")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()
@@ -608,6 +687,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_http_commands_apply_in_order_without_waiting_for_writes() {
+        let (state, _dir) = mock_state_with_db();
+        let app = local_router(state.clone());
+        let db = state.db.as_ref().unwrap();
+        let guard = db.lock().await;
+        let mut events = state.broadcast_tx.subscribe();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            for (path, payload) in [
+                ("live", r#"{"media_id":"song-1","slide_index":1}"#),
+                ("wallpaper", r#"{"path":"test.svg","mode":"contain"}"#),
+                ("stop", ""),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        axum::http::Request::builder()
+                            .method("POST")
+                            .uri(format!("/api/presentation/{path}"))
+                            .header("content-type", "application/json")
+                            .body(axum::body::Body::from(payload))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(matches!(
+                    events.recv().await.unwrap(),
+                    op_core::WsMessage::StateUpdated { .. }
+                ));
+            }
+        })
+        .await
+        .unwrap();
+        assert!(state.presentation.read().await.active_media_id.is_none());
+        drop(guard);
+        state.flush_audit().await;
+        assert_eq!(
+            db.lock()
+                .await
+                .get_setting("lyrics_background_path")
+                .unwrap()
+                .as_deref(),
+            Some("test.svg")
+        );
+        let logs = state.get_action_logs(10, 0, Some("presentation")).await;
+        assert_eq!(
+            logs.iter()
+                .map(|log| log.action.as_str())
+                .collect::<Vec<_>>(),
+            ["presentation_stop", "slide_change"]
+        );
+    }
+
+    #[tokio::test]
     async fn live_audit_does_not_wait_for_sqlite() {
         let (state, _dir) = mock_state_with_db();
         let guard = state.db.as_ref().unwrap().lock().await;
@@ -652,7 +785,7 @@ mod tests {
         };
 
         (
-            AppState::new(dummy_view, OutputsConfig::default(), Some(db)),
+            AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap(),
             dir,
         )
     }
@@ -1205,7 +1338,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_timer_presentation_reset_and_stop_behavior() {
-        let state = mock_state();
+        let (state, _dir) = mock_state_with_db();
         let mut slide = op_core::Slide::new("s1", "Timer 3m", "180");
         slide.lower_content = Some("O culto começará em instantes".into());
         let timer_item = op_core::MediaItem {
@@ -1219,7 +1352,7 @@ mod tests {
             lower_image_url: None,
             audio_url: None,
         };
-        state.add_media_item(timer_item).await;
+        state.add_media_item(timer_item).await.unwrap();
 
         // 1. Ao selecionar/apresentar o timer, inicia contagem, reseta tempo e define a mensagem de palco
         state.select_slide("timer-culto".into(), 0).await;
@@ -1630,7 +1763,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         // GET /api/bibles (inicialmente vazio)
@@ -1795,7 +1928,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let test_bible_path = dir.path().join("Large_Bible.sqlite");
@@ -1887,7 +2020,7 @@ mod tests {
             lower_image_url: None,
             audio_url: None,
         };
-        state.add_media_item(item).await;
+        state.add_media_item(item).await.unwrap();
         assert_eq!(state.media_items.read().await.len(), initial_len + 1);
 
         // Dispara live do item
@@ -1932,7 +2065,7 @@ mod tests {
             is_first_run: true,
         };
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), None);
+        let state = AppState::new(dummy_view, OutputsConfig::default(), None).unwrap();
         let app = create_routes(state.clone());
 
         // 1. GET /api/updater/status inicial deve ser Idle
@@ -1973,7 +2106,7 @@ mod tests {
         {
             let mut st = state.updater.write().await;
             st.stage = crate::updater::UpdateStage::ReadyToRestart {
-                new_version: "0.6.4".into(),
+                new_version: "0.6.6".into(),
             };
         }
 
@@ -1992,7 +2125,7 @@ mod tests {
             .unwrap();
         let status_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status_json["stage"]["type"], "ReadyToRestart");
-        assert_eq!(status_json["stage"]["new_version"], "0.6.4");
+        assert_eq!(status_json["stage"]["new_version"], "0.6.6");
     }
 
     #[tokio::test]
@@ -2013,7 +2146,7 @@ mod tests {
             is_first_run: true,
         };
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), None);
+        let state = AppState::new(dummy_view, OutputsConfig::default(), None).unwrap();
         let app = create_routes(state.clone());
 
         // Inicialmente vazio
@@ -2393,7 +2526,8 @@ mod tests {
         assert_eq!(member.name, "Lucas Santos");
         assert_eq!(member.role, "leader");
         assert!(member.can_control_remote);
-        assert_eq!(member.pin, Some("1234".into()));
+        assert!(!String::from_utf8_lossy(&member_bytes).contains("1234"));
+        assert!(member.has_pin);
         assert_eq!(member.department_ids.len(), 2);
 
         // 3. Cria escala via POST /api/teams/rosters
@@ -2857,7 +2991,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let json = serde_json::json!([
@@ -3012,7 +3146,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let b64 = encode_base64_test(b"{ isso nao e um json valido");
@@ -3074,7 +3208,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let import_payload = serde_json::to_string(&serde_json::json!({
@@ -3327,7 +3461,7 @@ mod tests {
             last_run_at: "agora".into(),
             is_first_run: true,
         };
-        let app = create_routes(AppState::new(view, OutputsConfig::default(), Some(db)));
+        let app = create_routes(AppState::new(view, OutputsConfig::default(), Some(db)).unwrap());
 
         // Base legada: dois itens gravados via a rota genérica de settings.
         let base = vec![custom_item_json("a", "A"), custom_item_json("b", "B")];

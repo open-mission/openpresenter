@@ -13,6 +13,8 @@ services:
       - HOST=0.0.0.0
       - OPENPRESENTER_DATA_DIR=/data
       - OPENPRESENTER_HEADLESS=1
+      - OPENPRESENTER_ADMIN_KEY
+      - OPENPRESENTER_ADMIN_PEER
       - RUST_LOG=open_presenter=info,tower_http=info
     volumes:
       - openpresenter_data:/data

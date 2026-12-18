@@ -19,6 +19,8 @@ Cada decisão arquitetural duradoura é registrada em um arquivo `NNNN-slug.md`,
 - [ADR 0013 — Integração com Google Cast: Web Receiver via WebSocket vs. Transmissão de Vídeo HLS](0013-integracao-google-cast-web-receiver-vs-hls.md)
 - [ADR 0014 — Exportação e Importação de Dados: Pacote ZIP com SQLite Online Backup API](0014-exportar-e-importar-dados-backup-zip.md)
 - [ADR 0015 — Suporte a Docker e Servidor Headless sem System Tray](0015-suporte-docker-e-servidor-headless-sem-system-tray.md)
+- [ADR 0016 — Mesa local, dispositivos pareados e saídas de leitura](0016-controle-local-e-remoto.md)
+- [ADR 0017 — Confirmação de setlists e entrega dos comandos ao vivo](0017-setlists-e-projecao.md)
 
 ## Formato
 

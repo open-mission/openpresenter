@@ -4,51 +4,82 @@ import type { AudioPlaybackState, MediaItem, Slide } from './types';
 
 export const REMOTE_SAFE_DISPATCH_KEY = 'openpresenter:remote-safe-dispatch';
 
+export class HttpStatusError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'HttpStatusError';
+    this.status = status;
+  }
+}
+
+export async function parseHttpErrorMessage(res: Response, fallbackError: string): Promise<string> {
+  const raw = await readHttpError(res, fallbackError);
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const extracted = parsed.error ?? parsed.message ?? parsed.detail;
+    if (typeof extracted === 'string' && extracted.trim()) {
+      return extracted.trim();
+    }
+  } catch {
+    // Corpo não é JSON; mantém texto normalizado por readHttpError.
+  }
+  return raw;
+}
+
 export async function fetchJsonWithError<T>(
   url: string,
   fallbackError: string,
   init?: RequestInit
 ): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: 'same-origin', ...init });
   if (!res.ok) {
-    throw new Error(await readHttpError(res, fallbackError));
+    throw new HttpStatusError(await parseHttpErrorMessage(res, fallbackError), res.status);
   }
   return (await res.json()) as T;
 }
 
-export async function verifyRemoteOperatorPin(
-  inputPin: string
-): Promise<{ ok: boolean; error?: string }> {
-  const cleanPin = inputPin.trim();
-  if (!cleanPin) {
-    return { ok: false, error: 'Digite o PIN numérico do operador.' };
+export async function pairRemoteOperator(
+  inputCode: string
+): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const cleanCode = inputCode.replace(/\D/g, '').trim();
+  if (!cleanCode) {
+    return { ok: false, error: 'Digite o código de pareamento de 6 dígitos.' };
+  }
+  if (!/^\d{6}$/.test(cleanCode)) {
+    return { ok: false, error: 'O código de pareamento deve conter exatamente 6 dígitos numéricos.' };
   }
 
   try {
-    const res = await fetch('/api/settings/remote_operator_pin');
-    let expectedPin = '1234';
+    const res = await fetch('/api/auth/pair', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: cleanCode }),
+    });
 
-    if (res.ok) {
-      const data = (await res.json()) as { value?: string | null };
-      const serverValue = data?.value?.trim();
-      if (serverValue) {
-        expectedPin = serverValue;
-      }
-    } else if (res.status !== 404) {
+    if (!res.ok) {
+      const error = await parseHttpErrorMessage(
+        res,
+        'Código inválido ou expirado. Gere um novo código na tela de compartilhamento da mesa.'
+      );
+      return { ok: false, error, status: res.status };
+    }
+
+    const data = (await res.json()) as { ok?: boolean };
+    if (data?.ok !== true) {
       return {
         ok: false,
-        error: await readHttpError(res, 'Não foi possível validar o PIN no servidor.'),
+        error: 'Não foi possível concluir o pareamento. Solicite um novo código na mesa.',
       };
     }
 
-    if (cleanPin === expectedPin) {
-      return { ok: true };
-    }
-    return { ok: false, error: 'PIN incorreto. Confirme o código com o operador da mesa.' };
+    return { ok: true };
   } catch {
     return {
       ok: false,
-      error: 'Servidor da mesa inacessível para validar o PIN. Verifique a conexão Wi-Fi.',
+      error: 'Servidor da mesa inacessível para validar o código. Verifique a conexão Wi-Fi.',
     };
   }
 }

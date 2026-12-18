@@ -1,14 +1,15 @@
+mod credentials;
+mod setlists;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use op_core::{
     ActionLog, AppMeta, BibleBook, BibleSearchResult, BibleVerse, BibleVersionSummary,
-    CreateActionLog, DEFAULT_LOCALE, MediaFolder, MediaItem, MonitorSelection, OutputConfig,
-    OutputKind, OutputMode, OutputsConfig, SectionType, ServiceRoster, ServiceRosterItem,
-    ServiceRosterSummary, SessionInfo, Setlist, SetlistSummary, Song, SongSection, SongSummary,
-    TeamDepartment, TeamMember, Theme, UpsertServiceRoster, UpsertServiceRosterItem,
-    UpsertTeamDepartment, UpsertTeamMember,
+    CreateActionLog, DEFAULT_LOCALE, MediaFolder, MonitorSelection, OutputConfig, OutputKind,
+    OutputMode, OutputsConfig, SectionType, ServiceRoster, ServiceRosterItem, ServiceRosterSummary,
+    SessionInfo, Song, SongSection, SongSummary, TeamDepartment, TeamMember, Theme,
+    UpsertServiceRoster, UpsertServiceRosterItem, UpsertTeamDepartment, UpsertTeamMember,
 };
 use rusqlite::{Connection, OptionalExtension};
 use rusqlite_migration::{M, Migrations};
@@ -17,6 +18,14 @@ use thiserror::Error;
 /// Erros da camada de banco de dados.
 #[derive(Debug, Error)]
 pub enum DbError {
+    #[error("Não foi possível proteger o PIN. Use de 4 a 8 dígitos.")]
+    Credential,
+    #[error("não é possível excluir a última setlist")]
+    LastSetlist,
+    #[error("não foi possível serializar os itens da setlist")]
+    SetlistEncoding(#[source] serde_json::Error),
+    #[error("setlist não encontrada")]
+    SetlistNotFound,
     #[error("não foi possível abrir o banco de dados")]
     Open(#[source] rusqlite::Error),
     #[error("falha ao aplicar as migrações do banco de dados")]
@@ -56,10 +65,36 @@ pub struct Database {
 
 impl Database {
     /// Número total de migrações registradas.
-    pub const MIGRATIONS_COUNT: u32 = 13;
+    pub const MIGRATIONS_COUNT: u32 = 16;
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
+        Self::ordered_migrations(false)
+    }
+
+    fn migrations_for(conn: &Connection) -> Result<Migrations<'static>, DbError> {
+        // teste-0.6.5-rc.1 aplicou o índice de músicas na posição 14.
+        // Os dois históricos convergem na versão 15 sem reexecutar SQL já aplicado.
+        let catalog_first: bool = conn
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version) = 14
+             AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'
+                        AND name='idx_songs_title_nocase' AND tbl_name='songs')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(DbError::Read)?;
+        Ok(Self::ordered_migrations(catalog_first))
+    }
+
+    fn ordered_migrations(catalog_first: bool) -> Migrations<'static> {
+        let setlists = include_str!("../migrations/0014_single_active_setlist.sql");
+        let catalog = include_str!("../migrations/0015_song_title_order.sql");
+        let (first, second) = if catalog_first {
+            (catalog, setlists)
+        } else {
+            (setlists, catalog)
+        };
         Migrations::new(vec![
             M::up(include_str!("../migrations/0001_initial.sql")),
             M::up(include_str!("../migrations/0002_output_config.sql")),
@@ -76,6 +111,12 @@ impl Database {
                 "../migrations/0012_team_member_remote_access.sql"
             )),
             M::up(include_str!("../migrations/0013_song_audio_url.sql")),
+            M::up(first),
+            M::up(second),
+            M::up_with_hook(
+                include_str!("../migrations/0016_member_credentials.sql"),
+                credentials::migrate,
+            ),
         ])
     }
 
@@ -92,7 +133,7 @@ impl Database {
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(DbError::Open)?;
 
-        let migrations = Self::migrations();
+        let migrations = Self::migrations_for(&conn)?;
         migrations
             .to_latest(&mut conn)
             .map_err(DbError::Migration)?;
@@ -148,7 +189,7 @@ impl Database {
         }
 
         // 3. Aplica migrações na origem temporária se for necessário, para garantir compatibilidade
-        let migrations = Self::migrations();
+        let migrations = Self::migrations_for(&src)?;
         migrations.to_latest(&mut src).map_err(DbError::Migration)?;
 
         // 4. Transfere os dados para a conexão ativa via SQLite Backup API
@@ -696,130 +737,80 @@ impl Database {
 
     /// Pesquisa músicas usando SQLite FTS5 por título, artista e trechos de letra.
     pub fn search_songs(&self, query: &str) -> Result<Vec<SongSummary>, DbError> {
+        self.search_songs_filtered(query, None, None)
+    }
+
+    pub fn search_songs_filtered(
+        &self,
+        query: &str,
+        tag: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<SongSummary>, DbError> {
         let clean = query.trim();
-        let parse_tags = |raw: Option<String>| -> Vec<String> {
-            raw.map(|s| {
-                s.split("|||")
+        let tag = tag.filter(|t| !t.trim().is_empty());
+        let limit = limit.filter(|l| *l > 0).and_then(|l| i64::try_from(l).ok());
+        let bounded = limit.unwrap_or(1000).min(1000);
+        let read = |row: &rusqlite::Row<'_>| -> rusqlite::Result<SongSummary> {
+            let tags: Option<String> = row.get(7)?;
+            Ok(SongSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                song_key: row.get(3)?,
+                bpm: row.get(4)?,
+                composer: row.get(5)?,
+                album: row.get(6)?,
+                tags: tags
+                    .unwrap_or_default()
+                    .split("|||")
                     .filter(|t| !t.is_empty())
-                    .map(|t| t.to_string())
-                    .collect()
+                    .map(str::to_owned)
+                    .collect(),
+                audio_url: row.get::<_, Option<String>>(8)?.filter(|s| !s.is_empty()),
+                preview_snippet: row.get(9)?,
             })
-            .unwrap_or_default()
         };
-
+        let select = "SELECT s.id,s.title,s.artist,s.song_key,s.bpm,s.composer,s.album,
+            (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id=s.id),s.audio_url";
+        let filter = "(?1 IS NULL OR EXISTS (SELECT 1 FROM song_tags t WHERE t.song_id=s.id AND t.tag=?1 COLLATE NOCASE))";
+        let run =
+            |sql: String, params: &[&dyn rusqlite::ToSql]| -> Result<Vec<SongSummary>, DbError> {
+                let mut stmt = self.conn.prepare(&sql).map_err(DbError::Read)?;
+                stmt.query_map(params, read)
+                    .map_err(DbError::Read)?
+                    .collect::<Result<_, _>>()
+                    .map_err(DbError::Read)
+            };
         if clean.is_empty() {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT s.id, s.title, s.artist, s.song_key, s.bpm, s.composer, s.album,
-                            (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id = s.id),
-                            s.audio_url
-                     FROM songs s ORDER BY s.title COLLATE NOCASE ASC",
-                )
-                .map_err(DbError::Read)?;
-            let summaries = stmt
-                .query_map([], |r| {
-                    let tags_raw: Option<String> = r.get(7)?;
-                    let audio_url: Option<String> = r.get(8)?;
-                    Ok(SongSummary {
-                        id: r.get(0)?,
-                        title: r.get(1)?,
-                        artist: r.get(2)?,
-                        song_key: r.get(3)?,
-                        bpm: r.get(4)?,
-                        composer: r.get(5)?,
-                        album: r.get(6)?,
-                        preview_snippet: None,
-                        tags: parse_tags(tags_raw),
-                        audio_url: audio_url.filter(|s| !s.is_empty()),
-                    })
-                })
-                .map_err(DbError::Read)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(DbError::Read)?;
-            return Ok(summaries);
+            return run(
+                format!(
+                    "{select},NULL FROM songs s WHERE {filter} ORDER BY s.title COLLATE NOCASE LIMIT ?2"
+                ),
+                &[&tag, &limit.unwrap_or(-1)],
+            );
         }
-
-        // Tenta buscar via FTS5 MATCH
         let fts_query = format!("\"{}\"*", clean.replace('"', "\"\""));
-        let fts_sql = "SELECT s.id, s.title, s.artist, s.song_key, s.bpm, s.composer, s.album,
-                              snippet(songs_fts, 3, '<b>', '</b>', '...', 8),
-                              (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id = s.id),
-                              s.audio_url
-                       FROM songs_fts f
-                       JOIN songs s ON s.id = f.song_id
-                       WHERE songs_fts MATCH ?1
-                       ORDER BY rank
-                       LIMIT 1000";
-
-        if let Ok(mut stmt) = self.conn.prepare(fts_sql)
-            && let Ok(summaries) = stmt.query_map(rusqlite::params![fts_query], |r| {
-                let tags_raw: Option<String> = r.get(8)?;
-                let audio_url: Option<String> = r.get(9)?;
-                Ok(SongSummary {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    artist: r.get(2)?,
-                    song_key: r.get(3)?,
-                    bpm: r.get(4)?,
-                    composer: r.get(5)?,
-                    album: r.get(6)?,
-                    preview_snippet: r.get(7)?,
-                    tags: parse_tags(tags_raw),
-                    audio_url: audio_url.filter(|s| !s.is_empty()),
-                })
-            })
-        {
-            let list = summaries.filter_map(Result::ok).collect::<Vec<_>>();
-            if !list.is_empty() {
-                return Ok(list);
-            }
+        let found = run(
+            format!(
+                "{select},snippet(songs_fts,3,'<b>','</b>','...',8)
+            FROM songs_fts f JOIN songs s ON s.id=f.song_id
+            WHERE {filter} AND songs_fts MATCH ?2 ORDER BY rank LIMIT ?3"
+            ),
+            &[&tag, &fts_query, &bounded],
+        )?;
+        if !found.is_empty() {
+            return Ok(found);
         }
-
-        // Fallback para LIKE se FTS5 não trouxer resultados ou termo for parcial
         let pattern = format!(
             "%{}%",
             clean
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
+                .replace('!', "!!")
+                .replace('%', "!%")
+                .replace('_', "!_")
         );
-        let mut fallback_stmt = self
-            .conn
-            .prepare(
-                "SELECT s.id, s.title, s.artist, s.song_key, s.bpm, s.composer, s.album,
-                        (SELECT GROUP_CONCAT(tag, '|||') FROM song_tags WHERE song_id = s.id),
-                        s.audio_url
-                 FROM songs s
-                 WHERE s.title LIKE ?1 ESCAPE '\\'
-                    OR s.artist LIKE ?1 ESCAPE '\\'
-                    OR s.lyrics_raw LIKE ?1 ESCAPE '\\'
-                 ORDER BY s.title COLLATE NOCASE ASC LIMIT 1000",
-            )
-            .map_err(DbError::Read)?;
-
-        let list = fallback_stmt
-            .query_map(rusqlite::params![pattern], |r| {
-                let tags_raw: Option<String> = r.get(7)?;
-                let audio_url: Option<String> = r.get(8)?;
-                Ok(SongSummary {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    artist: r.get(2)?,
-                    song_key: r.get(3)?,
-                    bpm: r.get(4)?,
-                    composer: r.get(5)?,
-                    album: r.get(6)?,
-                    preview_snippet: None,
-                    tags: parse_tags(tags_raw),
-                    audio_url: audio_url.filter(|s| !s.is_empty()),
-                })
-            })
-            .map_err(DbError::Read)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(DbError::Read)?;
-
-        Ok(list)
+        run(format!("{select},NULL FROM songs s WHERE {filter} AND
+            (s.title LIKE ?2 ESCAPE '!' OR s.artist LIKE ?2 ESCAPE '!' OR s.lyrics_raw LIKE ?2 ESCAPE '!')
+            ORDER BY s.title COLLATE NOCASE LIMIT ?3"),&[&tag,&pattern,&bounded])
     }
 
     /// Remove uma música do banco e do índice FTS5.
@@ -833,223 +824,6 @@ impl Database {
             rusqlite::params![id],
         );
         Ok(count > 0)
-    }
-
-    /// Salva ou atualiza uma Setlist completa com seus itens.
-    pub fn save_setlist(&mut self, setlist: &Setlist) -> Result<(), DbError> {
-        let tx = self.conn.transaction().map_err(DbError::Write)?;
-
-        let items_json = serde_json::to_string(&setlist.items).unwrap_or_else(|_| "[]".to_string());
-        let now_str = format_timestamp(Utc::now());
-        let created_at = if setlist.created_at.is_empty() {
-            now_str.clone()
-        } else {
-            setlist.created_at.clone()
-        };
-        let updated_at = now_str;
-
-        // Se estiver marcando como ativa, desmarca as outras
-        if setlist.is_active {
-            tx.execute("UPDATE setlists SET is_active = 0", [])
-                .map_err(DbError::Write)?;
-        }
-
-        tx.execute(
-            r#"
-            INSERT INTO setlists (
-                id, title, description, wallpaper_path, wallpaper_mode,
-                items_json, is_active, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-            ON CONFLICT(id) DO UPDATE SET
-                title = excluded.title,
-                description = excluded.description,
-                wallpaper_path = excluded.wallpaper_path,
-                wallpaper_mode = excluded.wallpaper_mode,
-                items_json = excluded.items_json,
-                is_active = excluded.is_active,
-                updated_at = excluded.updated_at
-            "#,
-            rusqlite::params![
-                setlist.id,
-                setlist.title,
-                setlist.description,
-                setlist.wallpaper_path,
-                setlist.wallpaper_mode,
-                items_json,
-                if setlist.is_active { 1 } else { 0 },
-                created_at,
-                updated_at,
-            ],
-        )
-        .map_err(DbError::Write)?;
-
-        tx.commit().map_err(DbError::Write)?;
-        Ok(())
-    }
-
-    /// Busca uma Setlist pelo seu ID.
-    pub fn get_setlist(&self, id: &str) -> Result<Option<Setlist>, DbError> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                r#"
-                SELECT id, title, description, wallpaper_path, wallpaper_mode,
-                       items_json, is_active, created_at, updated_at
-                FROM setlists
-                WHERE id = ?1
-                "#,
-            )
-            .map_err(DbError::Read)?;
-
-        let mut rows = stmt
-            .query_map(rusqlite::params![id], |row| {
-                let id: String = row.get(0)?;
-                let title: String = row.get(1)?;
-                let description: Option<String> = row.get(2)?;
-                let wallpaper_path: Option<String> = row.get(3)?;
-                let wallpaper_mode: Option<String> = row.get(4)?;
-                let items_json: String = row.get(5)?;
-                let is_active_int: i32 = row.get(6)?;
-                let created_at: String = row.get(7)?;
-                let updated_at: String = row.get(8)?;
-
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
-
-                Ok(Setlist {
-                    id,
-                    title,
-                    description,
-                    wallpaper_path,
-                    wallpaper_mode,
-                    items,
-                    is_active: is_active_int == 1,
-                    created_at,
-                    updated_at,
-                })
-            })
-            .map_err(DbError::Read)?;
-
-        match rows.next() {
-            Some(res) => Ok(Some(res.map_err(DbError::Read)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Lista todas as Setlists cadastradas ordenadas por ativa e data de atualização.
-    pub fn list_setlists(&self) -> Result<Vec<SetlistSummary>, DbError> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                r#"
-                SELECT id, title, description, wallpaper_path, wallpaper_mode,
-                       items_json, is_active, updated_at
-                FROM setlists
-                ORDER BY is_active DESC, updated_at DESC
-                "#,
-            )
-            .map_err(DbError::Read)?;
-
-        let summaries = stmt
-            .query_map([], |row| {
-                let id: String = row.get(0)?;
-                let title: String = row.get(1)?;
-                let description: Option<String> = row.get(2)?;
-                let wallpaper_path: Option<String> = row.get(3)?;
-                let wallpaper_mode: Option<String> = row.get(4)?;
-                let items_json: String = row.get(5)?;
-                let is_active_int: i32 = row.get(6)?;
-                let updated_at: String = row.get(7)?;
-
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
-
-                Ok(SetlistSummary {
-                    id,
-                    title,
-                    description,
-                    wallpaper_path,
-                    wallpaper_mode,
-                    item_count: items.len(),
-                    is_active: is_active_int == 1,
-                    updated_at,
-                })
-            })
-            .map_err(DbError::Read)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(DbError::Read)?;
-
-        Ok(summaries)
-    }
-
-    /// Remove uma Setlist pelo seu ID.
-    pub fn delete_setlist(&mut self, id: &str) -> Result<bool, DbError> {
-        let count = self
-            .conn
-            .execute("DELETE FROM setlists WHERE id = ?1", rusqlite::params![id])
-            .map_err(DbError::Write)?;
-        Ok(count > 0)
-    }
-
-    /// Define uma Setlist como a ativa no momento.
-    pub fn set_active_setlist(&mut self, id: &str) -> Result<(), DbError> {
-        let tx = self.conn.transaction().map_err(DbError::Write)?;
-        tx.execute("UPDATE setlists SET is_active = 0", [])
-            .map_err(DbError::Write)?;
-        tx.execute(
-            "UPDATE setlists SET is_active = 1, updated_at = ?2 WHERE id = ?1",
-            rusqlite::params![id, format_timestamp(Utc::now())],
-        )
-        .map_err(DbError::Write)?;
-        tx.commit().map_err(DbError::Write)?;
-        Ok(())
-    }
-
-    /// Busca a Setlist atualmente ativa.
-    pub fn get_active_setlist(&self) -> Result<Option<Setlist>, DbError> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                r#"
-                SELECT id, title, description, wallpaper_path, wallpaper_mode,
-                       items_json, is_active, created_at, updated_at
-                FROM setlists
-                WHERE is_active = 1
-                LIMIT 1
-                "#,
-            )
-            .map_err(DbError::Read)?;
-
-        let mut rows = stmt
-            .query_map([], |row| {
-                let id: String = row.get(0)?;
-                let title: String = row.get(1)?;
-                let description: Option<String> = row.get(2)?;
-                let wallpaper_path: Option<String> = row.get(3)?;
-                let wallpaper_mode: Option<String> = row.get(4)?;
-                let items_json: String = row.get(5)?;
-                let is_active_int: i32 = row.get(6)?;
-                let created_at: String = row.get(7)?;
-                let updated_at: String = row.get(8)?;
-
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
-
-                Ok(Setlist {
-                    id,
-                    title,
-                    description,
-                    wallpaper_path,
-                    wallpaper_mode,
-                    items,
-                    is_active: is_active_int == 1,
-                    created_at,
-                    updated_at,
-                })
-            })
-            .map_err(DbError::Read)?;
-
-        match rows.next() {
-            Some(res) => Ok(Some(res.map_err(DbError::Read)?)),
-            None => Ok(None),
-        }
     }
 
     /// Lista todas as pastas de mídias cadastradas.
@@ -1569,10 +1343,10 @@ impl Database {
     /// Lista os membros cadastrados na equipe de mídia.
     pub fn list_team_members(&self, include_inactive: bool) -> Result<Vec<TeamMember>, DbError> {
         let sql = if include_inactive {
-            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
              FROM team_members ORDER BY name ASC"
         } else {
-            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
              FROM team_members WHERE is_active = 1 ORDER BY name ASC"
         };
 
@@ -1588,7 +1362,7 @@ impl Database {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)? == 1,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, bool>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, i64>(10)? == 1,
                     row.get::<_, String>(11)?,
@@ -1608,7 +1382,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 created_at,
@@ -1637,7 +1411,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 department_ids,
@@ -1654,7 +1428,7 @@ impl Database {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+                "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
                  FROM team_members WHERE id = ?1",
             )
             .map_err(DbError::Read)?;
@@ -1670,7 +1444,7 @@ impl Database {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)? == 1,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, bool>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, i64>(10)? == 1,
                     row.get::<_, String>(11)?,
@@ -1689,7 +1463,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 created_at,
@@ -1718,7 +1492,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 department_ids,
@@ -1748,8 +1522,8 @@ impl Database {
 
         tx.execute(
             r#"
-            INSERT INTO team_members (id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+            INSERT INTO team_members (id, name, phone, email, avatar_url, color, role, can_control_remote, notes, is_active, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 phone = excluded.phone,
@@ -1758,14 +1532,22 @@ impl Database {
                 color = excluded.color,
                 role = excluded.role,
                 can_control_remote = excluded.can_control_remote,
-                pin = excluded.pin,
                 notes = excluded.notes,
                 is_active = excluded.is_active,
                 updated_at = excluded.updated_at
             "#,
-            rusqlite::params![member_id, data.name, data.phone, data.email, data.avatar_url, color, role, can_control_remote, data.pin, data.notes, is_active, now_str],
+            rusqlite::params![member_id, data.name, data.phone, data.email, data.avatar_url, color, role, can_control_remote, data.notes, is_active, now_str],
         )
         .map_err(DbError::Write)?;
+
+        if let Some(pin) = data.pin.as_deref() {
+            if !pin.is_empty()
+                && (!(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(DbError::Credential);
+            }
+            credentials::store(&tx, &member_id, pin)?;
+        }
 
         tx.execute(
             "DELETE FROM team_member_departments WHERE member_id = ?1",
@@ -2743,6 +2525,7 @@ pub fn matches_whole_word(text: &str, query: &str) -> bool {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use op_core::{MediaItem, Setlist};
     use op_core::{MonitorSelection, OutputConfig, OutputKind, OutputMode, OutputsConfig, Theme};
 
     fn ts(
@@ -2764,7 +2547,7 @@ mod tests {
         let path = dir.path().join("open-presenter.db");
         let db = Database::open(&path).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -2797,11 +2580,11 @@ mod tests {
     }
 
     #[test]
-    fn open_creates_schema_v13_with_song_audio() {
+    fn open_creates_schema_with_song_audio() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
 
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let table_count: i64 = db
             .conn
             .query_row(
@@ -3049,7 +2832,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 13);
+        assert_eq!(db.schema_version().unwrap(), Database::MIGRATIONS_COUNT);
         let meta = db.load_meta().unwrap().unwrap();
         assert_eq!(meta.first_run_at, ts(2026, 10, 28, 10, 0));
         let count: i64 = db
@@ -3366,6 +3149,137 @@ mod tests {
     }
 
     #[test]
+    fn both_schema_14_histories_upgrade_on_open_and_restore() {
+        for catalog_first in [false, true] {
+            for restore in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("legacy.db");
+                let mut legacy = rusqlite::Connection::open(&path).unwrap();
+                Database::migrations().to_version(&mut legacy, 13).unwrap();
+                legacy
+                    .execute_batch(
+                        "INSERT INTO setlists(id,title,is_active,created_at,updated_at)
+                    VALUES ('a','A',1,'','1'),('b','B',1,'','2')",
+                    )
+                    .unwrap();
+                if catalog_first {
+                    legacy
+                        .execute_batch(
+                            "CREATE INDEX idx_songs_title_nocase ON songs(title COLLATE NOCASE);
+                        PRAGMA user_version=14;",
+                        )
+                        .unwrap();
+                } else {
+                    Database::migrations().to_version(&mut legacy, 14).unwrap();
+                }
+                drop(legacy);
+                let upgraded = if restore {
+                    let mut db = Database::open(&dir.path().join("restored.db")).unwrap();
+                    db.restore_from_file(&path).unwrap();
+                    db
+                } else {
+                    Database::open(&path).unwrap()
+                };
+                assert_eq!(
+                    upgraded.schema_version().unwrap(),
+                    Database::MIGRATIONS_COUNT
+                );
+                assert_eq!(upgraded.get_active_setlist().unwrap().unwrap().id, "b");
+                assert_eq!(upgraded.count_setlists().unwrap(), 2);
+                assert!(
+                    upgraded
+                        .conn
+                        .execute("UPDATE setlists SET is_active=1 WHERE id='a'", [])
+                        .is_err()
+                );
+                upgraded
+                    .conn
+                    .prepare("SELECT title FROM songs INDEXED BY idx_songs_title_nocase")
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn upgrades_and_restores_legacy_setlist_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        for active in [0, 1] {
+            let path = dir.path().join(format!("old-{active}.db"));
+            let old = Database::open(&path).unwrap();
+            old.conn
+                .execute_batch("DROP TABLE member_credentials; ALTER TABLE team_members ADD COLUMN pin TEXT; DROP INDEX idx_songs_title_nocase; DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
+                .unwrap();
+            for id in ["b", "a", "c"] {
+                old.conn.execute("INSERT INTO setlists(id,title,is_active,created_at,updated_at) VALUES (?1,?1,?2,'',?3)",rusqlite::params![id,active,if id=="c"{"1"}else{"2"}]).unwrap();
+            }
+            drop(old);
+            let mut restored = Database::open(&dir.path().join("restore.db")).unwrap();
+            restored.restore_from_file(&path).unwrap();
+            assert_eq!(restored.count_setlists().unwrap(), 3);
+            assert_eq!(restored.get_active_setlist().unwrap().unwrap().id, "a");
+            assert!(
+                restored
+                    .conn
+                    .execute("UPDATE setlists SET is_active=1 WHERE id='b'", [])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn filters_before_limiting_catalog_and_avoids_temporary_sort() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("songs.db")).unwrap();
+        db.conn
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001)
+            INSERT INTO songs(id,title) SELECT i,printf('Cântico %04d',i) FROM n;
+            INSERT INTO songs_fts(song_id,title) SELECT id,title FROM songs ORDER BY title;
+            INSERT INTO song_tags VALUES ('1001','Hinos');",
+            )
+            .unwrap();
+        for query in ["", "cantico", "ntico"] {
+            let found = db
+                .search_songs_filtered(query, Some("hinos"), Some(1))
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].id, "1001");
+        }
+        assert_eq!(
+            db.search_songs_filtered("", None, Some(0)).unwrap().len(),
+            1001
+        );
+        assert_eq!(
+            db.search_songs_filtered("", None, Some(2)).unwrap().len(),
+            2
+        );
+        let plan = || {
+            db.conn.prepare("EXPLAIN QUERY PLAN SELECT id,title FROM songs ORDER BY title COLLATE NOCASE LIMIT 5").unwrap().query_map([],|r|r.get::<_,String>(3)).unwrap().collect::<Result<Vec<_>,_>>().unwrap().join(" ")
+        };
+        assert!(plan().contains("idx_songs_title_nocase"));
+        assert!(!plan().contains("TEMP B-TREE"));
+        db.conn
+            .execute("DROP INDEX idx_songs_title_nocase", [])
+            .unwrap();
+        assert!(plan().contains("TEMP B-TREE"));
+    }
+
+    #[test]
+    fn invalid_setlist_items_are_not_an_empty_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db")).unwrap();
+        db.conn.execute("INSERT INTO setlists(id,title,items_json,is_active,created_at,updated_at) VALUES ('a','A','[',1,'','')", []).unwrap();
+        assert!(db.get_setlist("a").is_err());
+        assert!(db.list_setlists().is_err());
+        assert!(db.get_active_setlist().is_err());
+        let raw: String = db
+            .conn
+            .query_row("SELECT items_json FROM setlists", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw, "[");
+    }
+
+    #[test]
     fn save_and_manage_multiple_setlists_works() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
@@ -3416,13 +3330,38 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, "set-1"); // active first
 
-        // Alterna ativa
+        assert!(db.set_active_setlist("missing").is_err());
+        drop(db);
+        let mut db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
+        assert_eq!(db.get_active_setlist().unwrap().unwrap().id, "set-1");
+        db.set_active_setlist("set-2").unwrap();
+        assert_eq!(
+            db.list_setlists()
+                .unwrap()
+                .iter()
+                .filter(|s| s.is_active)
+                .count(),
+            1
+        );
         db.set_active_setlist("set-2").unwrap();
         let active2 = db.get_active_setlist().unwrap().unwrap();
         assert_eq!(active2.id, "set-2");
 
         // Deleta
-        assert!(db.delete_setlist("set-1").unwrap());
+        assert!(db.delete_setlist("set-1").unwrap().is_none());
+        assert!(matches!(
+            db.delete_setlist("set-2"),
+            Err(DbError::LastSetlist)
+        ));
+        db.save_setlist(&s1).unwrap();
+        db.conn
+            .execute("UPDATE setlists SET items_json='[' WHERE id='set-2'", [])
+            .unwrap();
+        assert!(db.delete_setlist("set-1").is_err());
+        assert!(db.set_active_setlist("set-2").is_err());
+        assert_eq!(db.get_active_setlist().unwrap().unwrap().id, "set-1");
+        db.save_setlist(&s2).unwrap();
+        assert_eq!(db.delete_setlist("set-1").unwrap().unwrap().id, "set-2");
         assert_eq!(db.list_setlists().unwrap().len(), 1);
     }
 
@@ -3489,7 +3428,8 @@ mod tests {
         assert_eq!(member.name, "Claudio Silva");
         assert_eq!(member.role, "leader");
         assert!(member.can_control_remote);
-        assert_eq!(member.pin, Some("1234".into()));
+        assert!(member.has_pin);
+        assert!(db.verify_member_pin(&member.id, "1234").unwrap());
         assert_eq!(member.department_ids.len(), 2);
 
         let members = db.list_team_members(false).unwrap();

@@ -1,3 +1,4 @@
+import { createLiveDispatcher } from './api/live';
 import { writable } from 'svelte/store';
 import type { DisplayMode, MediaItem, PresentationState, Setlist, WsMessage, ClientConnection, ActionLog } from './types';
 import { handleSettingBroadcast } from './displaySettings';
@@ -97,7 +98,8 @@ export function initWebSocket(clientType: 'admin' | 'public' | 'stage' | 'remote
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
-  const wsUrl = `${protocol}//${host}/ws`;
+  const output = ['stage', 'public', 'lower-third'].includes(clientType);
+  const wsUrl = `${protocol}//${host}/ws${output ? '?output=1' : ''}`;
 
   try {
     socket = new WebSocket(wsUrl);
@@ -218,77 +220,58 @@ function reportCommandFailure(label: string) {
   notifyError('Falha ao comunicar com o servidor', `Não foi possível executar: ${label}. Verifique se o backend está online.`);
 }
 
-async function postCommand(url: string, body?: unknown, label = 'comando') {
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) {
-      reportCommandFailure(label);
-    }
-  } catch {
-    reportCommandFailure(label);
-  }
-}
+const dispatchLive = createLiveDispatcher(sendWsMessage, reportCommandFailure);
 
 export function reconnectWebSocket(clientType: 'admin' | 'public' | 'stage' | 'remote' | 'lower-third' = 'admin') {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  closeWebSocket();
   initWebSocket(clientType);
 }
 
 export function sendWsMessage(msg: WsMessage) {
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify(msg));
+    return true;
   }
+  return false;
 }
 
 export function selectSlide(mediaId: string, slideIndex: number) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'select_slide',
     payload: { media_id: mediaId, slide_index: slideIndex },
-  });
-
-  // Também dispara fetch HTTP como fallback garantido
-  void postCommand('/api/presentation/live', { media_id: mediaId, slide_index: slideIndex }, 'selecionar slide');
+  }, '/api/presentation/live', 'selecionar slide');
 }
 
 export function setDisplayMode(mode: DisplayMode) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'set_display_mode',
     payload: { mode },
-  });
-
-  void postCommand('/api/presentation/mode', { mode }, `alterar saída (${mode})`);
+  }, '/api/presentation/mode', `alterar saída (${mode})`);
 }
 
 export function stopPresentation() {
-  sendWsMessage({
+  void dispatchLive({
     type: 'stop_presentation',
-  });
-
-  void postCommand('/api/presentation/stop', undefined, 'parar projeção');
+  }, '/api/presentation/stop', 'parar projeção');
 }
 
 export function setPresentationWallpaper(path?: string, mode: string = 'cover') {
-  sendWsMessage({
+  void dispatchLive({
     type: 'set_wallpaper',
     payload: { path, mode },
-  });
-
-  void postCommand('/api/presentation/wallpaper', { path, mode }, 'alterar papel de parede');
+  }, '/api/presentation/wallpaper', 'alterar papel de parede');
 }
 
 export function toggleBlackout() {
-  void postCommand('/api/presentation/blackout', undefined, 'alternar blackout');
+  void dispatchLive(null, '/api/presentation/blackout', 'alternar blackout');
 }
 
 export function toggleClearText() {
-  void postCommand('/api/presentation/clear', undefined, 'limpar texto');
+  void dispatchLive(null, '/api/presentation/clear', 'limpar texto');
 }
 
 export async function removeSetlistItem(itemId: string) {
@@ -340,69 +323,44 @@ export async function reorderSetlistItems(items: MediaItem[]) {
   }
 }
 
-export async function switchActiveSetlist(setlistId: string) {
-  try {
-    const res = await fetch(`/api/setlists/${setlistId}/active`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      const data: Setlist = await res.json();
-      activeSetlist.set(data);
-      mediaItemsList.set(data.items);
-    } else {
-      reportCommandFailure('trocar setlist');
-    }
-  } catch (err) {
-    console.error('Erro ao ativar setlist:', err);
-    reportCommandFailure('trocar setlist');
-  }
-}
-
 export function startTimer() {
-  sendWsMessage({ type: 'start_timer' });
-  void postCommand('/api/timer/start', undefined, 'iniciar cronômetro');
+  void dispatchLive({ type: 'start_timer' }, '/api/timer/start', 'iniciar cronômetro');
 }
 
 export function pauseTimer() {
-  sendWsMessage({ type: 'pause_timer' });
-  void postCommand('/api/timer/pause', undefined, 'pausar cronômetro');
+  void dispatchLive({ type: 'pause_timer' }, '/api/timer/pause', 'pausar cronômetro');
 }
 
 export function resetTimer() {
-  sendWsMessage({ type: 'reset_timer' });
-  void postCommand('/api/timer/reset', undefined, 'reiniciar cronômetro');
+  void dispatchLive({ type: 'reset_timer' }, '/api/timer/reset', 'reiniciar cronômetro');
 }
 
 export function setTimer(durationSeconds: number, label?: string, allowOvertime?: boolean) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'set_timer',
     payload: { duration_seconds: durationSeconds, label, allow_overtime: allowOvertime },
-  });
-  void postCommand('/api/timer/set', { duration_seconds: durationSeconds, label, allow_overtime: allowOvertime }, 'definir cronômetro');
+  }, '/api/timer/set', 'definir cronômetro');
 }
 
 export function setTimerOvertime(allowOvertime: boolean) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'set_timer_overtime',
     payload: { allow_overtime: allowOvertime },
-  });
-  void postCommand('/api/timer/overtime', { allow_overtime: allowOvertime }, 'alternar hora extra');
+  }, '/api/timer/overtime', 'alternar hora extra');
 }
 
 export function quickPresentMedia(item: MediaItem, slideIndex: number = 0) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'quick_present_media',
     payload: { item, slide_index: slideIndex },
-  });
-  void postCommand('/api/presentation/quick-media', { item, slide_index: slideIndex }, 'apresentar mídia rápida');
+  }, '/api/presentation/quick-media', 'apresentar mídia rápida');
 }
 
 export function setStageMessage(message?: string) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'set_stage_message',
     payload: { message },
-  });
-  void postCommand('/api/timer/message', { message }, 'enviar mensagem de palco');
+  }, '/api/timer/message', 'enviar mensagem de palco');
 }
 
 export function updateAudioPlayback(
@@ -412,7 +370,7 @@ export function updateAudioPlayback(
   title: string,
   artistOrRef?: string
 ) {
-  sendWsMessage({
+  void dispatchLive({
     type: 'update_audio_playback',
     payload: {
       is_playing: isPlaying,
@@ -421,21 +379,13 @@ export function updateAudioPlayback(
       title,
       artist_or_ref: artistOrRef,
     },
-  });
-  void postCommand('/api/presentation/audio-playback', {
-    is_playing: isPlaying,
-    current_time_seconds: currentTimeSeconds,
-    duration_seconds: durationSeconds,
-    title,
-    artist_or_ref: artistOrRef,
-  }, 'atualizar reprodução de áudio');
+  }, '/api/presentation/audio-playback', 'atualizar reprodução de áudio');
 }
 
 export function clearAudioPlayback() {
-  sendWsMessage({
+  void dispatchLive({
     type: 'clear_audio_playback',
-  });
-  void postCommand('/api/presentation/audio-playback/clear', undefined, 'limpar reprodução de áudio');
+  }, '/api/presentation/audio-playback/clear', 'limpar reprodução de áudio');
 }
 
 export function controlAudioPlayback(

@@ -1,10 +1,10 @@
+use crate::live::LiveCommand;
 use axum::{
     Router,
     extract::{
         ConnectInfo, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::HeaderMap,
     response::IntoResponse,
     routing::get,
 };
@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use op_core::WsMessage;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 
 use crate::state::AppState;
 
@@ -26,65 +26,85 @@ pub fn create_ws_router(state: AppState) -> Router {
 
 async fn ws_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    axum::Extension(access): axum::Extension<crate::access::Access>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let client_ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(|s| s.trim().to_string())
-        .or_else(|| {
-            headers
-                .get("x-real-ip")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_else(|| addr.ip().to_string());
-
-    ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip))
+    let client_ip = addr.ip().to_string();
+    ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip, access))
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
+/// Assina durante a leitura do estado. Nenhuma trava permanece durante o envio.
+pub(crate) async fn subscribe_snapshot(
+    state: &AppState,
+) -> (tokio::sync::broadcast::Receiver<WsMessage>, [WsMessage; 2]) {
+    let presentation = state.presentation.read().await;
+    let media = state.media_items.read().await;
+    let connections = state.connections.read().await;
+    (
+        state.broadcast_tx.subscribe(),
+        [
+            WsMessage::SyncState {
+                presentation: presentation.clone(),
+                media_items: media.clone(),
+            },
+            WsMessage::ConnectionsUpdated {
+                connections: connections.clone(),
+            },
+        ],
+    )
+}
+
+async fn send_message(
+    sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    message: WsMessage,
+) -> bool {
+    let Ok(json) = serde_json::to_string(&message) else {
+        return false;
+    };
+    sender.send(Message::Text(json.into())).await.is_ok()
+}
+
+async fn handle_socket(
+    socket: WebSocket,
+    state: AppState,
+    client_ip: String,
+    access: crate::access::Access,
+) {
     let (mut sender, mut receiver) = socket.split();
     let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
 
-    // 1. Envia estado inicial completo ao cliente conectado
-    let presentation = state.presentation.read().await.clone();
-    let media_items = state.media_items.read().await.clone();
-
-    let initial_sync = WsMessage::SyncState {
-        presentation,
-        media_items,
-    };
-
-    if let Ok(json) = serde_json::to_string(&initial_sync)
-        && let Err(err) = sender.send(Message::Text(json.into())).await
-    {
-        warn!("Falha ao enviar estado inicial para cliente WebSocket: {err}");
-        return;
-    }
-
-    // Envia lista atual de conexões
-    let current_conns = state.get_connections().await;
-    let conns_sync = WsMessage::ConnectionsUpdated {
-        connections: current_conns,
-    };
-    if let Ok(json) = serde_json::to_string(&conns_sync) {
-        let _ = sender.send(Message::Text(json.into())).await;
-    }
-
-    // 2. Cria canal de escuta do broadcast interno do servidor
-    let mut broadcast_rx = state.broadcast_tx.subscribe();
-
-    // 3. Tarefa para transmitir mensagens de broadcast ao cliente
-    let send_task = tokio::spawn(async move {
-        while let Ok(msg) = broadcast_rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&msg)
-                && sender.send(Message::Text(json.into())).await.is_err()
-            {
-                break;
+    let (reply_tx, mut replies) = tokio::sync::mpsc::channel(8);
+    let outgoing = state.clone();
+    let recipient = access.clone();
+    let mut send_task = tokio::spawn(async move {
+        let mut expiry = tokio::time::interval(std::time::Duration::from_secs(2));
+        'sync: loop {
+            let (mut events, initial) = subscribe_snapshot(&outgoing).await;
+            for message in initial {
+                if !recipient.valid(&outgoing).await {
+                    return;
+                }
+                if recipient.receives(&message) && !send_message(&mut sender, message).await {
+                    return;
+                }
+            }
+            loop {
+                let message = tokio::select! {
+                    _=expiry.tick()=>{if !recipient.valid(&outgoing).await{return;}continue;},
+                    reply=replies.recv()=>match reply { Some(message)=>message,None=>return },
+                    event=events.recv()=>match event {
+                        Ok(message)=>message,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>continue 'sync,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed)=>return,
+                    }
+                };
+                if !recipient.valid(&outgoing).await {
+                    return;
+                }
+                if recipient.receives(&message) && !send_message(&mut sender, message).await {
+                    return;
+                }
             }
         }
     });
@@ -94,11 +114,17 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
     let conn_id_for_cleanup = conn_id.clone();
 
     // 4. Loop de leitura de mensagens enviadas pelo cliente
-    while let Some(result) = receiver.next().await {
+    while let Some(result) = tokio::select! {
+        result=receiver.next()=>result,
+        _=&mut send_task=>None,
+    } {
         match result {
             Ok(Message::Text(text)) => {
-                debug!("Mensagem WebSocket recebida: {text}");
+                if !access.valid(&state).await {
+                    break;
+                }
                 match serde_json::from_str::<WsMessage>(&text) {
+                    Ok(ref msg) if !access.accepts(msg) => continue,
                     Ok(WsMessage::Identify {
                         client_type,
                         route,
@@ -133,89 +159,43 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         media_id,
                         slide_index,
                     }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let details = format!(
-                            "Slide {} selecionado na mídia '{}'",
-                            slide_index + 1,
-                            media_id
-                        );
-                        state.select_slide(media_id, slide_index).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "slide_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
+                            .execute_live(
+                                LiveCommand::Slide(media_id, slide_index),
+                                origin.as_ref(),
                             )
                             .await;
                     }
                     Ok(WsMessage::SetDisplayMode { mode }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let mode_label = match mode {
-                            op_core::DisplayMode::Live => "Ao Vivo",
-                            op_core::DisplayMode::Blackout => "Blackout (Tela Preta)",
-                            op_core::DisplayMode::ClearText => "Texto Oculto (Papel de Parede)",
-                        };
-                        let details = format!("Modo de exibição alterado para {}", mode_label);
-                        state.set_display_mode(mode).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "display_mode_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::Mode(mode), origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::StopPresentation) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.stop_presentation().await;
-                        state
-                            .queue_live_action(
-                                "presentation_stop",
-                                "presentation",
-                                "Apresentação parada",
-                                conn_info.as_ref(),
-                            )
-                            .await;
+                        let origin = state.get_connection_info(&conn_id).await;
+                        state.execute_live(LiveCommand::Stop, origin.as_ref()).await;
                     }
                     Ok(WsMessage::SetWallpaper { path, mode }) => {
                         state.set_wallpaper(path, mode).await;
                     }
                     Ok(WsMessage::StartTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.start_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_start",
-                                "timer",
-                                "Cronômetro iniciado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::StartTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::PauseTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.pause_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_pause",
-                                "timer",
-                                "Cronômetro pausado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::PauseTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::ResetTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.reset_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_reset",
-                                "timer",
-                                "Cronômetro reiniciado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::ResetTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::SetTimer {
@@ -231,44 +211,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         state.set_timer_overtime(allow_overtime).await;
                     }
                     Ok(WsMessage::QuickPresentMedia { item, slide_index }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let category = match item.kind {
-                            op_core::MediaKind::Scripture => "bibles",
-                            _ => "presentation",
-                        };
-                        let details = format!(
-                            "Apresentação rápida de '{}' (slide {})",
-                            item.title,
-                            slide_index.unwrap_or(0) + 1
-                        );
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .quick_present_media_with_slide(item, slide_index.unwrap_or(0))
-                            .await;
-                        state
-                            .queue_live_action(
-                                "quick_present_start",
-                                category,
-                                &details,
-                                conn_info.as_ref(),
+                            .execute_live(
+                                LiveCommand::Quick(item, slide_index.unwrap_or(0)),
+                                origin.as_ref(),
                             )
                             .await;
                     }
                     Ok(WsMessage::SetStageMessage { message }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let details = match &message {
-                            Some(m) if !m.trim().is_empty() => {
-                                format!("Mensagem para o palco definida: '{}'", m)
-                            }
-                            _ => "Mensagem para o palco removida".to_string(),
-                        };
-                        state.set_stage_message(message).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "stage_message_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::Stage(message), origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::UpdateAudioPlayback {
@@ -310,11 +264,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         let _ = state.broadcast_tx.send(WsMessage::ReloadClients { target });
                     }
                     Ok(WsMessage::Ping) => {
-                        let _ = state.broadcast_tx.send(WsMessage::Pong);
+                        if reply_tx.send(WsMessage::Pong).await.is_err() {
+                            break;
+                        }
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        warn!("Falha ao deserializar WsMessage: {err} (conteúdo: {text})");
+                        warn!("Falha ao deserializar WsMessage: {err}");
                     }
                 }
             }

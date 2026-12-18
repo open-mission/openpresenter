@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { createSetlistController, getSetlist } from '$lib/api/setlists';
   import { cn } from '$lib/utils';
   import {
     presentationState,
@@ -18,7 +19,6 @@
     clearSetlistItems,
     renameSetlistItem,
     reorderSetlistItems,
-    switchActiveSetlist,
     startTimer,
     pauseTimer,
     resetTimer,
@@ -299,7 +299,7 @@
     initAudioPlayer();
     initAppTheme();
     syncDisplaySettingsFromBackend();
-    loadSetlists();
+    void setlists.refresh();
     void loadCustomItems();
 
     fetch('/api/connections')
@@ -323,23 +323,21 @@
       stageClock = now.toLocaleTimeString('pt-BR', { hour12: false });
     }, 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      setlists.cancel();
+    };
   });
 
-  async function loadSetlists() {
-    try {
-      const res = await fetch('/api/setlists');
-      if (res.ok) {
-        setlistsList = await res.json();
-      }
-    } catch (err) {
-      console.error('Erro ao carregar setlists:', err);
-    }
-  }
+  let setlistError = $state<string | null>(null);
+  const setlists = createSetlistController(
+    items => { setlistsList = items; },
+    message => { setlistError = message; },
+  );
 
   // Título da Setlist atual
   const currentSetlistTitle = $derived.by(() => {
-    if ($activeSetlist) return $activeSetlist.title;
+    if ($activeSetlist && $activeSetlist.id === $presentationState.active_setlist_id) return $activeSetlist.title;
     const found = setlistsList.find((s) => s.id === $presentationState.active_setlist_id || s.is_active);
     return found?.title || 'Culto Principal';
   });
@@ -1100,8 +1098,11 @@
   // Ações de Setlist
   async function handleSwitchSetlist(setlistId: string) {
     isSetlistSelectorOpen = false;
-    await switchActiveSetlist(setlistId);
-    await loadSetlists();
+    try {
+      await setlists.activate(setlistId);
+    } catch (error) {
+      notifyError('Falha ao trocar setlist', error instanceof Error ? error.message : undefined);
+    }
   }
 
   function handleOpenCreateSetlist() {
@@ -1115,13 +1116,12 @@
     const currentId = $presentationState.active_setlist_id;
     if (!currentId) return;
     try {
-      const res = await fetch(`/api/setlists/${currentId}`);
-      if (res.ok) {
-        editingSetlist = await res.json();
-        isSetlistModalOpen = true;
-      }
+      const data = await getSetlist(currentId);
+      if ($presentationState.active_setlist_id !== currentId) return;
+      editingSetlist = data;
+      isSetlistModalOpen = true;
     } catch (err) {
-      console.error('Erro ao buscar setlist para edição:', err);
+      notifyError('Falha ao carregar setlist', err instanceof Error ? err.message : undefined);
     }
   }
 
@@ -1140,15 +1140,11 @@
       confirmLabel: 'Excluir Setlist',
       onConfirm: async () => {
         try {
-          await fetch(`/api/setlists/${currentId}`, { method: 'DELETE' });
-          await loadSetlists();
-          if (setlistsList.length > 0) {
-            await switchActiveSetlist(setlistsList[0].id);
-          }
+          await setlists.remove(currentId);
           notifySuccess('Setlist excluída');
         } catch (err) {
           console.error('Erro ao excluir setlist:', err);
-          notifyError('Falha ao excluir setlist');
+          notifyError('Falha ao excluir setlist', err instanceof Error ? err.message : undefined);
         }
       },
     });
@@ -1982,7 +1978,7 @@
   }
 
   function handleSetlistSaved(setlist: Setlist) {
-    loadSetlists();
+    void setlists.refresh();
   }
 
   // Abertura de janelas de saída
@@ -2632,7 +2628,10 @@
             <div class="relative min-w-0 flex-1 mr-2">
               <button
                 type="button"
-                onclick={() => (isSetlistSelectorOpen = !isSetlistSelectorOpen)}
+                onclick={() => {
+                  isSetlistSelectorOpen = !isSetlistSelectorOpen;
+                  if (isSetlistSelectorOpen) void setlists.refresh();
+                }}
                 aria-label="Alternar ou gerenciar Setlists"
                 aria-expanded={isSetlistSelectorOpen}
                 aria-haspopup="true"
@@ -2663,6 +2662,12 @@
                   </div>
 
                   <div class="max-h-48 overflow-y-auto space-y-0.5 py-1">
+                    {#if setlistError}
+                      <div role="alert" class="px-2 text-xs text-destructive">
+                        {setlistError}
+                        <button type="button" class="min-h-7 underline" onclick={setlists.refresh}>Tentar novamente</button>
+                      </div>
+                    {/if}
                     {#each setlistsList as s (s.id)}
                       <button
                         type="button"
@@ -2670,7 +2675,7 @@
                         aria-label={`Selecionar setlist ${s.title}`}
                         class={cn(
                           'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
-                          s.is_active || s.id === $presentationState.active_setlist_id
+                          ($presentationState.active_setlist_id ? s.id === $presentationState.active_setlist_id : s.is_active)
                             ? 'bg-muted text-emerald-700 dark:text-emerald-400 font-semibold'
                             : 'hover:bg-muted/70 text-foreground/90 hover:text-foreground'
                         )}
@@ -2682,7 +2687,7 @@
                           {/if}
                         </div>
 
-                        {#if s.is_active || s.id === $presentationState.active_setlist_id}
+                        {#if ($presentationState.active_setlist_id ? s.id === $presentationState.active_setlist_id : s.is_active)}
                           <Check size={13} class="text-emerald-600 dark:text-emerald-400 shrink-0 ml-1.5" />
                         {/if}
                       </button>
