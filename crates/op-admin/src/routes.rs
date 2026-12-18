@@ -2080,6 +2080,39 @@ async fn delete_wallpaper(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn shared_media_path(
+    root: &std::path::Path,
+    candidate: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let file = candidate.canonicalize().ok()?;
+    (file.starts_with(root.canonicalize().ok()?)
+        && file.is_file()
+        && (is_image_file(&file) || is_audio_file(&file) || is_video_file(&file)))
+    .then_some(file)
+}
+
+#[test]
+fn shared_media_stays_inside_the_configured_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("media");
+    std::fs::create_dir(&root).unwrap();
+    let image = root.join("slide.jpg");
+    let notes = root.join("notes.txt");
+    let outside = dir.path().join("other.jpg");
+    for file in [&image, &notes, &outside] {
+        std::fs::write(file, []).unwrap();
+    }
+    assert!(shared_media_path(&root, &image).is_some());
+    assert!(shared_media_path(&root, &notes).is_none());
+    assert!(shared_media_path(&root, &outside).is_none());
+    #[cfg(unix)]
+    {
+        let link = root.join("link.jpg");
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        assert!(shared_media_path(&root, &link).is_none());
+    }
+}
+
 async fn serve_media_file(
     Path(subpath): Path<String>,
     req: axum::extract::Request,
@@ -2129,7 +2162,9 @@ async fn serve_media_file(
         media_dir.join("church_brand").join(&subpath),
     ];
 
-    let found_path = candidates.into_iter().find(|p| p.is_file());
+    let found_path = candidates
+        .iter()
+        .find_map(|p| shared_media_path(&media_dir, p));
 
     let file_path = match found_path {
         Some(p) => p,
@@ -2154,6 +2189,10 @@ async fn serve_media_file(
     let serve_file = tower_http::services::ServeFile::new(file_path);
     match serve_file.oneshot(req).await {
         Ok(mut resp) => {
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("sandbox"),
+            );
             resp.headers_mut().insert(
                 axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 axum::http::HeaderValue::from_static("*"),
@@ -3269,27 +3308,18 @@ async fn serve_external_file(
         }
     };
 
-    let file_path = folder_path.join(&clean_file);
-    if !file_path.exists() || !file_path.is_file() {
-        return (
-            StatusCode::NOT_FOUND,
-            [
-                (axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                (
-                    axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
-                    "GET, HEAD, OPTIONS",
-                ),
-                (axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS, "*"),
-            ],
-            "Arquivo não encontrado",
-        )
-            .into_response();
-    }
+    let Some(file_path) = shared_media_path(&folder_path, &folder_path.join(&clean_file)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
 
     use tower::ServiceExt;
     let serve_file = tower_http::services::ServeFile::new(file_path);
     match serve_file.oneshot(req).await {
         Ok(mut resp) => {
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("sandbox"),
+            );
             resp.headers_mut().insert(
                 axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 axum::http::HeaderValue::from_static("*"),

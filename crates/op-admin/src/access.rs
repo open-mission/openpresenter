@@ -32,6 +32,7 @@ pub enum Role {
     Operator(Option<String>),
     Member(String),
     Viewer,
+    Output,
 }
 
 #[derive(Clone)]
@@ -66,13 +67,15 @@ impl Access {
     pub fn accepts(&self, message: &WsMessage) -> bool {
         match message {
             WsMessage::Ping => true,
-            WsMessage::Identify { client_type, .. } => {
-                self.role == Role::Admin
-                    || matches!(
-                        client_type.as_str(),
-                        "remote" | "public" | "stage" | "lower-third" | "obs" | "lower"
-                    )
-            }
+            WsMessage::Identify { client_type, .. } => match self.role {
+                Role::Admin => true,
+                Role::Output => matches!(
+                    client_type.as_str(),
+                    "public" | "stage" | "lower-third" | "obs" | "lower"
+                ),
+                Role::Member(_) | Role::Operator(_) => client_type == "remote",
+                Role::Viewer => false,
+            },
             WsMessage::ReloadClients { .. } => self.role == Role::Admin,
             _ => self.can_control(),
         }
@@ -80,6 +83,10 @@ impl Access {
     pub fn receives(&self, message: &WsMessage) -> bool {
         if self.role == Role::Admin {
             return true;
+        }
+        if matches!(self.role, Role::Viewer | Role::Member(_)) {
+            return matches!(message, WsMessage::Pong)
+                || (self.member().is_some() && matches!(message, WsMessage::TeamUpdated { .. }));
         }
         match message {
             WsMessage::SyncState { .. }
@@ -218,10 +225,16 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         ]
         .iter()
         .any(|name| headers.contains_key(*name));
-    if path == "/api/auth/local" && !local_host {
+    let local = peer.is_loopback() && local_host;
+    let admin_origin = local
+        || (local_host
+            && std::env::var("OPENPRESENTER_ADMIN_PEER")
+                .ok()
+                .and_then(|ip| ip.parse::<IpAddr>().ok())
+                == Some(peer));
+    if path == "/api/auth/local" && !admin_origin {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let local = peer.is_loopback() && local_host;
     let cookie = text(headers, "cookie").and_then(|value| {
         value
             .split(';')
@@ -236,12 +249,13 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         && let Some(key) = cookie
         && let Some((end, role)) = state.sessions.lock().await.tokens.get(key)
         && *end > Instant::now()
+        && (*role != Role::Admin || admin_origin)
     {
         access.role = role.clone();
         access.token = Some(key.to_owned());
     }
     if path == "/ws" && req.uri().query().is_some_and(|q| q == "output=1") {
-        access.role = Role::Viewer;
+        access.role = Role::Output;
         access.token = None;
     }
     if path == "/api/status" && access.role != Role::Admin && req.method() == Method::GET {
@@ -366,7 +380,7 @@ pub fn router(state: AppState) -> Router {
 
 async fn session(Extension(access): Extension<Access>) -> Json<Value> {
     Json(
-        json!({"role":match access.role{Role::Admin=>"admin",Role::Operator(_)=>"operator",Role::Member(_)=>"member",Role::Viewer=>"anonymous"},"member_id":access.member()}),
+        json!({"role":match access.role{Role::Admin=>"admin",Role::Operator(_)=>"operator",Role::Member(_)=>"member",Role::Viewer|Role::Output=>"anonymous"},"member_id":access.member()}),
     )
 }
 async fn code(State(state): State<AppState>) -> Result<Json<Value>, StatusCode> {
@@ -437,8 +451,12 @@ async fn logout(
         )],
     )
 }
-async fn revoke(State(state): State<AppState>) -> StatusCode {
-    state.sessions.lock().await.revoke();
+async fn revoke(State(state): State<AppState>, Extension(access): Extension<Access>) -> StatusCode {
+    let mut sessions = state.sessions.lock().await;
+    sessions.revoke();
+    sessions
+        .tokens
+        .retain(|token, _| Some(token) == access.token.as_ref());
     StatusCode::NO_CONTENT
 }
 fn profile(m: TeamMember) -> Value {
@@ -553,6 +571,19 @@ mod tests {
             app.clone().oneshot(lan).await.unwrap().status(),
             StatusCode::FORBIDDEN
         );
+        let mut remote_login = request(
+            "POST",
+            "/api/auth/local",
+            "localhost",
+            json!({"key":"unused"}),
+        );
+        remote_login
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 55], 3000))));
+        assert_eq!(
+            app.clone().oneshot(remote_login).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
         let code = app.clone().oneshot(admin()).await.unwrap();
         let value: Value =
             serde_json::from_slice(&to_bytes(code.into_body(), 1024).await.unwrap()).unwrap();
@@ -623,6 +654,21 @@ mod tests {
             value: None
         }));
         assert!(access.receives(&WsMessage::Pong));
+        let media = WsMessage::MediaItemsUpdated {
+            media_items: vec![],
+        };
+        let identify: WsMessage =
+            serde_json::from_value(json!({"type":"identify","payload":{"client_type":"stage"}}))
+                .unwrap();
+        for role in [Role::Viewer, Role::Member("member".into())] {
+            access.role = role;
+            assert!(!access.receives(&media));
+            assert!(!access.accepts(&identify));
+        }
+        access.role = Role::Output;
+        assert!(access.receives(&media));
+        assert!(access.accepts(&identify));
+        assert!(!access.accepts(&WsMessage::StopPresentation));
         access.role = Role::Operator(None);
         access.token = Some("test".into());
         let mut sessions = state.sessions.lock().await;

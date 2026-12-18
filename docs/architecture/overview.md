@@ -114,7 +114,9 @@ crates/op-admin/src/
 
 ## Acesso e publicação de estado
 
-O [ADR 0016](../decisions/0016-controle-local-e-remoto.md) define a mesa local e as sessões em memória. O roteador compartilhado com os testes valida a origem, o endereço do cliente e as permissões. O socket revalida a sessão durante o uso e filtra eventos por papel. Saídas abrem `/ws?output=1` com permissão de leitura até na mesa local. O estado inicial inclui os itens da programação.
+O [ADR 0016](../decisions/0016-controle-local-e-remoto.md) define a mesa local e as sessões em memória. O roteador compartilhado com os testes valida a origem, o endereço do cliente e as permissões. O socket revalida a sessão durante o uso e filtra eventos por papel. Saídas abrem `/ws?output=1` com permissão de leitura até na mesa local. O estado inicial de uma saída inclui os itens da programação. O canal de login sem sessão não registra uma saída. O canal de voluntário recebe notificações de equipe sem a programação. Como os links de saída são públicos na rede, o indicador de tela conectada confirma apenas uma conexão declarada pelo cliente.
+
+O login administrativo pela ponte do Docker exige Host local, IP de origem configurado em `OPENPRESENTER_ADMIN_PEER` e chave em `OPENPRESENTER_ADMIN_KEY`. O servidor confere a origem novamente ao usar a sessão. A revogação explícita mantém apenas a sessão da mesa solicitante. Arquivos de mídia são verificados por extensão e caminho real dentro da raiz compartilhada.
 
 O frontend centraliza requisições e operações de setlist em `lib/api/http.ts` e `lib/api/setlists.ts`. O módulo `op-db/src/setlists.rs` persiste a programação. A mesa publica a seleção confirmada antes de liberar o acesso ao banco. O [ADR 0017](../decisions/0017-setlists-e-projecao.md) descreve essa ordem e a escolha de transporte para comandos ao vivo.
 

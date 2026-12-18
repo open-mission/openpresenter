@@ -167,7 +167,7 @@ O Vite atende apenas em `127.0.0.1:5173` com proxy automático para a API e WebS
 
 O OpenPresenter oferece suporte nativo para implantação em servidores Linux, mini-PCs dedicados ou VPS através de contêineres Docker, sem qualquer dependência gráfica de System Tray, X11 ou Wayland:
 
-Quando a conexão chegar pela ponte do Docker, defina `OPENPRESENTER_ADMIN_KEY` no ambiente antes de iniciar o contêiner. Use uma chave aleatória de pelo menos 32 caracteres e mantenha-a fora do repositório. Abra a mesa via `localhost:18080` no host e informe a chave. Em servidor sem interface gráfica, use um túnel local até essa porta. Para trocar a chave, recrie o contêiner com o novo valor.
+Quando a conexão chegar pela ponte do Docker, defina `OPENPRESENTER_ADMIN_KEY` e `OPENPRESENTER_ADMIN_PEER` no ambiente antes de iniciar o contêiner. Informe em `OPENPRESENTER_ADMIN_PEER` o IP exato de origem do host visto pelo contêiner. Confirme o endereço da ponte na instalação. Se a ponte ocultar a origem de outros clientes atrás desse mesmo IP, restrinja a porta administrativa ao host por firewall ou túnel. Use uma chave aleatória de pelo menos 32 caracteres e mantenha-a fora do repositório. Abra a mesa via `localhost:18080` no host e informe a chave. Em servidor sem interface gráfica, use um túnel local até essa porta. Para trocar a chave, recrie o contêiner com o novo valor.
 
 ### 1. Com Docker Compose (Recomendado)
 
@@ -187,6 +187,7 @@ docker build -t openpresenter:latest .
 docker run -d \
   --name open-presenter \
   --restart unless-stopped \
+  -e OPENPRESENTER_ADMIN_PEER \
   -e OPENPRESENTER_ADMIN_KEY \
   -p 18080:18080 \
   -v openpresenter_data:/data \
@@ -197,6 +198,7 @@ docker run -d \
 
 | Variável | Padrão | Descrição |
 |---|---|---|
+| `OPENPRESENTER_ADMIN_PEER` | Ausente | IP de origem autorizado a usar a chave pela ponte. Sem essa variável, a administração fica restrita ao loopback. |
 | `OPENPRESENTER_ADMIN_KEY` | Ausente | Habilita o login administrativo via endereço local quando o contêiner não recebe a conexão por loopback. |
 | `PORT` | `18080` | Porta TCP do servidor HTTP e WebSocket |
 | `HOST` | `0.0.0.0` | Endereço de rede para escuta de conexões |

@@ -45,7 +45,7 @@ Cada método abaixo tem linha própria nas tabelas da Seção 3:
 
 A [decisão de controle local](../decisions/0016-controle-local-e-remoto.md) rege a autorização em `access.rs`. A mesa tem acesso administrativo. O middleware recusa origem divergente, ignora identidade declarada pelo cliente e exige autorização antes do handler. Operações protegidas podem retornar 403, além dos códigos da tabela. A autorização WS é verificada em cada mensagem.
 
-As saídas de leitura recebem conteúdo de projeção, arquivos de mídia, seis preferências visuais e a música em exibição. O status de rede é reduzido a nome e versão. Voluntários consultam a própria escala e podem responder somente por si. Operadores pareados consultam o catálogo e a programação e controlam a apresentação. Senhas e hashes não fazem parte das respostas. A sessão local antiga não dá privilégios.
+O canal de saída `/ws?output=1` é público e aceita apenas identificação de tela e ping. O canal anônimo em `/ws` aceita apenas ping. As saídas de leitura recebem conteúdo de projeção, arquivos de mídia, seis preferências visuais e a música em exibição. O status de rede é reduzido a nome e versão. Voluntários consultam a própria escala e podem responder somente por si. Operadores pareados consultam o catálogo e a programação e controlam a apresentação. Senhas e hashes não fazem parte das respostas. A sessão local antiga não dá privilégios.
 
 ## 3. Matriz completa de endpoints HTTP (`routes.rs`, `ws.rs` e `static_files.rs`)
 
@@ -58,7 +58,7 @@ As saídas de leitura recebem conteúdo de projeção, arquivos de mídia, seis 
 | `GET` | `/api/auth/departments` | `departments` | Interno | Departamentos resumidos | 200 | RemoteLogin | Público | Sim |
 | `POST` | `/api/auth/member` | `member` | Interno | id e pin | 200 | RemoteLogin | Público | Sim |
 | `POST` | `/api/auth/pair` | `pair` | Interno | Código descartável | 200 | RemoteLogin e RemoteView | Público | Sim |
-| `POST` | `/api/auth/local` | `local` | Interno | Chave de administração | 200 | AdminGate | Host local | Sim |
+| `POST` | `/api/auth/local` | `local` | Interno | Chave de administração | 200 | AdminGate | Host local e IP autorizado | Sim |
 | `POST` | `/api/auth/logout` | `logout` | Interno | Encerrar sessão | 204 | RemoteView | Público | Sim |
 | `POST` | `/api/auth/code` | `code` | Interno | Gerar código | 200 | PairingPanel | Mesa | Sim |
 | `POST` | `/api/auth/revoke` | `revoke` | Interno | Revogar sessões | 204 | PairingPanel | Mesa | Sim |

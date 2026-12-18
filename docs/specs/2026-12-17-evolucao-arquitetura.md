@@ -53,3 +53,11 @@ Manter o monólito modular, execução offline, binário com frontend embutido, 
 No cliente há 119 ocorrências textuais de `fetch(` em 29 arquivos de src. AdminView tem 4.274 linhas e concentra atalhos, seleção, rede e edição. Extrair primeiro o ciclo de setlists, reaproveitando o padrão de controladores do editor. Separar conexão, interpretação de eventos e comandos de ws.ts. Unificar tratamento de erro e cancelamento de leituras, mantendo caminhos próprios para upload e streaming. Estado local de modal fica no controlador, preferências do dispositivo ficam locais e a projeção é do servidor. Preservar os [padrões de frontend](../architecture/frontend-standards.md).
 
 As propostas ainda não são ADRs aceitos. Registrar decisões sobre acesso, transporte e consistência antes de mudar contratos. Atualizar visão, exemplos e changelog junto com a entrega correspondente.
+
+### Limite da leitura de mídia
+
+Para preservar as saídas por link, permitir imagem, áudio e vídeo suportados nas raízes de mídia internas e cadastradas. Antes da entrega, resolver o caminho real e conferir a raiz e o formato. Testar arquivo válido, arquivo de outro tipo e destino fora da pasta, inclusive por link simbólico em sistemas Unix.
+
+### Separação dos canais e da ponte administrativa
+
+Restringir o login por chave e o uso da sessão administrativa ao Host local sem encaminhamento e ao IP de origem explicitamente configurado para a ponte do contêiner. Por padrão, aceitar apenas loopback. Reservar a identificação como tela e os eventos de projeção sem sessão ao canal de saída solicitado pelo aplicativo. Permitir que o socket de login acompanhe a conexão sem registrar uma saída. Verificar as negativas para origem remota e perfil de voluntário.

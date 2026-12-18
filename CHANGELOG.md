@@ -7,7 +7,8 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Alterado
-- Controles remotos precisam de novo pareamento por código de uso único gerado na mesa. Links das saídas continuam em modo de leitura. O acesso administrativo via ponte do Docker requer uma chave local.
+- Controles remotos precisam de novo pareamento por código de uso único gerado na mesa. Links das saídas continuam em modo de leitura. O acesso administrativo via ponte do Docker requer uma chave local e o IP de origem configurado.
+- As saídas só servem arquivos de mídia reconhecidos dentro das pastas compartilhadas.
 - PINs de membros passam a ser verificados no servidor. Na edição, deixar o campo vazio preserva o PIN. A migração remove o PIN global e substitui os PINs em texto por verificadores com salt.
 - Excluir a setlist ativa seleciona a próxima automaticamente. A última setlist fica protegida.
 - O servidor ressincroniza telas atrasadas. O controle envia cada comando por um único canal e a busca de músicas filtra por etiqueta antes de limitar os resultados.
