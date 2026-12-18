@@ -121,15 +121,10 @@ pub fn find_matching_asset<'a>(
 /// Compara a versão atual contra a tag informada no GitHub.
 /// Retorna `true` se a tag for estritamente mais nova que a versão local.
 pub fn is_newer_version(current: &str, remote_tag: &str) -> bool {
-    let current_clean = current.trim_start_matches('v');
-    let remote_clean = remote_tag.trim_start_matches('v');
-
-    match (Version::parse(current_clean), Version::parse(remote_clean)) {
-        (Ok(curr), Ok(rem)) => rem > curr,
-        _ => {
-            // Fallback para comparação léxica básica de versão
-            remote_clean != current_clean && !remote_clean.is_empty()
-        }
+    let parse = |tag: &str| Version::parse(tag.strip_prefix('v').unwrap_or(tag));
+    match (parse(current), parse(remote_tag)) {
+        (Ok(curr), Ok(rem)) => rem.pre.is_empty() && rem.cmp_precedence(&curr).is_gt(),
+        _ => false,
     }
 }
 
@@ -436,6 +431,20 @@ pub async fn start_background_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_experimental_tags_and_build_metadata() {
+        for tag in [
+            "teste-0.6.5-rc.1",
+            "v0.6.7-rc.1",
+            "0.6.6+build.2",
+            "vv1.0.0",
+            "",
+        ] {
+            assert!(!is_newer_version("0.6.6", tag), "{tag}");
+        }
+        assert!(is_newer_version("0.6.6-rc.1", "v0.6.6"));
+    }
 
     #[test]
     fn test_is_newer_version() {
