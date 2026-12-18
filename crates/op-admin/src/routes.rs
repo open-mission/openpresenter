@@ -1289,22 +1289,14 @@ async fn get_songs(
     Query(query): Query<SongQuery>,
 ) -> Json<Vec<SongSummary>> {
     let q = query.q.unwrap_or_default();
-    let tag_filter = query.tag.filter(|t| !t.trim().is_empty());
-    let mut songs = if let Some(ref db) = state.db {
-        let db_guard = db.lock().await;
-        db_guard.search_songs(&q).unwrap_or_default()
+    let songs = if let Some(db) = &state.db {
+        db.lock()
+            .await
+            .search_songs_filtered(&q, query.tag.as_deref(), query.limit)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
-    if let Some(target_tag) = tag_filter {
-        songs.retain(|s| s.tags.iter().any(|t| t.eq_ignore_ascii_case(&target_tag)));
-    }
-    if let Some(lim) = query.limit
-        && lim > 0
-        && lim < songs.len()
-    {
-        songs.truncate(lim);
-    }
     Json(songs)
 }
 
