@@ -108,6 +108,7 @@ crates/op-admin/src/
 - Schema v13: coluna `audio_url` em `songs` para vinculação de playback.
 - Schema v14 — normalização da seleção e índice único parcial para a setlist ativa.
 - Schema v15 — índice de título de músicas com ordenação NOCASE.
+- Exceção da candidata teste-0.6.5-rc.1 — o índice de músicas já existia na v14. A abertura e a restauração reconhecem esse histórico e aplicam a seleção de setlists na v15.
 - Schema v16 — verificadores de PIN com PBKDF2-HMAC-SHA256 via `ring` em op-db. Cada PIN recebe salt aleatório e 600 mil iterações. Remove a coluna de PIN em texto e a configuração global legada.
 - Migrações aplicadas permanecem imutáveis. A restauração de uma cópia antiga também executa as migrações pendentes.
 - Datas em RFC 3339 UTC com milissegundos.

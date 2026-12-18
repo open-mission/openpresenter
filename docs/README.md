@@ -2,6 +2,10 @@
 
 Índice de toda a documentação do projeto.
 
+## Release 0.6.6
+
+- [Especificação](specs/2026-12-17-release-0-6-6.md) e [plano de lançamento](plans/2026-12-17-release-0-6-6.md)
+
 ## Evolução da arquitetura · dezembro de 2026
 
 - [Inventário de API HTTP e WebSocket](architecture/inventario-api.md)

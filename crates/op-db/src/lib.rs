@@ -69,6 +69,32 @@ impl Database {
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
+        Self::ordered_migrations(false)
+    }
+
+    fn migrations_for(conn: &Connection) -> Result<Migrations<'static>, DbError> {
+        // teste-0.6.5-rc.1 aplicou o índice de músicas na posição 14.
+        // Os dois históricos convergem na versão 15 sem reexecutar SQL já aplicado.
+        let catalog_first: bool = conn
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version) = 14
+             AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'
+                        AND name='idx_songs_title_nocase' AND tbl_name='songs')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(DbError::Read)?;
+        Ok(Self::ordered_migrations(catalog_first))
+    }
+
+    fn ordered_migrations(catalog_first: bool) -> Migrations<'static> {
+        let setlists = include_str!("../migrations/0014_single_active_setlist.sql");
+        let catalog = include_str!("../migrations/0015_song_title_order.sql");
+        let (first, second) = if catalog_first {
+            (catalog, setlists)
+        } else {
+            (setlists, catalog)
+        };
         Migrations::new(vec![
             M::up(include_str!("../migrations/0001_initial.sql")),
             M::up(include_str!("../migrations/0002_output_config.sql")),
@@ -85,8 +111,8 @@ impl Database {
                 "../migrations/0012_team_member_remote_access.sql"
             )),
             M::up(include_str!("../migrations/0013_song_audio_url.sql")),
-            M::up(include_str!("../migrations/0014_single_active_setlist.sql")),
-            M::up(include_str!("../migrations/0015_song_title_order.sql")),
+            M::up(first),
+            M::up(second),
             M::up_with_hook(
                 include_str!("../migrations/0016_member_credentials.sql"),
                 credentials::migrate,
@@ -107,7 +133,7 @@ impl Database {
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(DbError::Open)?;
 
-        let migrations = Self::migrations();
+        let migrations = Self::migrations_for(&conn)?;
         migrations
             .to_latest(&mut conn)
             .map_err(DbError::Migration)?;
@@ -163,7 +189,7 @@ impl Database {
         }
 
         // 3. Aplica migrações na origem temporária se for necessário, para garantir compatibilidade
-        let migrations = Self::migrations();
+        let migrations = Self::migrations_for(&src)?;
         migrations.to_latest(&mut src).map_err(DbError::Migration)?;
 
         // 4. Transfere os dados para a conexão ativa via SQLite Backup API
@@ -3120,6 +3146,58 @@ mod tests {
         assert!(db.delete_song("song-123").unwrap());
         assert!(db.get_song("song-123").unwrap().is_none());
         assert!(db.search_songs("porque").unwrap().is_empty());
+    }
+
+    #[test]
+    fn both_schema_14_histories_upgrade_on_open_and_restore() {
+        for catalog_first in [false, true] {
+            for restore in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("legacy.db");
+                let mut legacy = rusqlite::Connection::open(&path).unwrap();
+                Database::migrations().to_version(&mut legacy, 13).unwrap();
+                legacy
+                    .execute_batch(
+                        "INSERT INTO setlists(id,title,is_active,created_at,updated_at)
+                    VALUES ('a','A',1,'','1'),('b','B',1,'','2')",
+                    )
+                    .unwrap();
+                if catalog_first {
+                    legacy
+                        .execute_batch(
+                            "CREATE INDEX idx_songs_title_nocase ON songs(title COLLATE NOCASE);
+                        PRAGMA user_version=14;",
+                        )
+                        .unwrap();
+                } else {
+                    Database::migrations().to_version(&mut legacy, 14).unwrap();
+                }
+                drop(legacy);
+                let upgraded = if restore {
+                    let mut db = Database::open(&dir.path().join("restored.db")).unwrap();
+                    db.restore_from_file(&path).unwrap();
+                    db
+                } else {
+                    Database::open(&path).unwrap()
+                };
+                assert_eq!(
+                    upgraded.schema_version().unwrap(),
+                    Database::MIGRATIONS_COUNT
+                );
+                assert_eq!(upgraded.get_active_setlist().unwrap().unwrap().id, "b");
+                assert_eq!(upgraded.count_setlists().unwrap(), 2);
+                assert!(
+                    upgraded
+                        .conn
+                        .execute("UPDATE setlists SET is_active=1 WHERE id='a'", [])
+                        .is_err()
+                );
+                upgraded
+                    .conn
+                    .prepare("SELECT title FROM songs INDEXED BY idx_songs_title_nocase")
+                    .unwrap();
+            }
+        }
     }
 
     #[test]
