@@ -17,6 +17,18 @@ enum Audit {
     Flush(tokio::sync::oneshot::Sender<()>),
 }
 
+#[derive(Debug)]
+pub enum SetlistError {
+    Unavailable,
+    Conflict,
+    Database(op_db::DbError),
+}
+impl From<op_db::DbError> for SetlistError {
+    fn from(error: op_db::DbError) -> Self {
+        Self::Database(error)
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     audit: tokio::sync::mpsc::Sender<Audit>,
@@ -73,10 +85,7 @@ impl AppState {
             if let Some(active) = db.get_active_setlist()? {
                 initial_setlist = active;
             } else if let Some(first) = db.list_setlists()?.first() {
-                db.set_active_setlist(&first.id)?;
-                initial_setlist = db
-                    .get_active_setlist()?
-                    .ok_or(op_db::DbError::SetlistNotFound)?;
+                initial_setlist = db.set_active_setlist(&first.id)?;
             } else {
                 if !session.is_first_run {
                     initial_setlist.items.clear();
@@ -190,148 +199,150 @@ impl AppState {
         }
     }
 
-    /// Adiciona ou atualiza um item na lista de mídias (Setlist) e transmite o novo estado via WebSocket.
-    pub async fn add_media_item(&self, item: MediaItem) {
-        let mut items = self.media_items.write().await;
-        if let Some(existing) = items.iter_mut().find(|m| m.id == item.id) {
-            *existing = item;
-        } else {
-            items.push(item);
+    /// O guard do banco serializa alterações até a publicação. Nenhuma trava de
+    /// apresentação é mantida enquanto o SQLite grava.
+    async fn edit_items(
+        &self,
+        edit: impl FnOnce(&mut Vec<MediaItem>) -> bool,
+        stop: Option<&str>,
+        clear: bool,
+    ) -> Result<bool, SetlistError> {
+        let expected = self.presentation.read().await.active_setlist_id.clone();
+        let mut db = self
+            .db
+            .as_ref()
+            .ok_or(SetlistError::Unavailable)?
+            .lock()
+            .await;
+        let mut active = db.get_active_setlist()?.ok_or(SetlistError::Conflict)?;
+        if expected.as_ref() != Some(&active.id) {
+            return Err(SetlistError::Conflict);
         }
-        let all_items = items.clone();
-        drop(items);
-
-        // Atualiza a setlist em memória e banco
-        self.sync_active_setlist_items(&all_items).await;
-
-        let pres = self.presentation.read().await.clone();
-        let _ = self.broadcast_tx.send(WsMessage::SyncState {
-            presentation: pres,
-            media_items: all_items,
-        });
+        if !edit(&mut active.items) {
+            return Ok(false);
+        }
+        db.save_setlist(&active)?;
+        let saved = db.get_active_setlist()?.ok_or(SetlistError::Conflict)?;
+        self.publish_setlist(saved, stop, clear).await;
+        Ok(true)
     }
 
-    /// Remove um item da setlist ativa.
-    pub async fn remove_media_item(&self, item_id: &str) -> bool {
-        let mut items = self.media_items.write().await;
-        let original_len = items.len();
-        items.retain(|m| m.id != item_id);
-        let removed = items.len() < original_len;
-        let all_items = items.clone();
-        drop(items);
-
-        if removed {
-            // Se o item removido estava sendo apresentado, encerra a apresentação
-            let mut pres = self.presentation.write().await;
-            if pres.active_media_id.as_deref() == Some(item_id) {
-                pres.active_media_id = None;
-                pres.active_slide_index = None;
-                pres.display_mode = DisplayMode::ClearText;
-                pres.wallpaper_path = pres.setlist_wallpaper_path.clone();
-                pres.wallpaper_mode = pres.setlist_wallpaper_mode.clone();
-            }
-            let updated_pres = pres.clone();
-            drop(pres);
-
-            self.sync_active_setlist_items(&all_items).await;
-
-            let _ = self.broadcast_tx.send(WsMessage::SyncState {
-                presentation: updated_pres,
-                media_items: all_items,
-            });
-        }
-
-        removed
+    pub async fn add_media_item(&self, item: MediaItem) -> Result<(), SetlistError> {
+        self.edit_items(
+            |items| {
+                if let Some(existing) = items.iter_mut().find(|m| m.id == item.id) {
+                    *existing = item;
+                } else {
+                    items.push(item);
+                }
+                true
+            },
+            None,
+            false,
+        )
+        .await?;
+        Ok(())
     }
 
-    /// Limpa todos os itens da setlist ativa.
-    pub async fn clear_active_setlist_items(&self) {
-        let mut items = self.media_items.write().await;
-        items.clear();
-        drop(items);
-
-        // Se havia algum item sendo apresentado, encerra a apresentação
-        let mut pres = self.presentation.write().await;
-        if pres.active_media_id.is_some() {
-            pres.active_media_id = None;
-            pres.active_slide_index = None;
-            pres.display_mode = DisplayMode::ClearText;
-            pres.wallpaper_path = pres.setlist_wallpaper_path.clone();
-            pres.wallpaper_mode = pres.setlist_wallpaper_mode.clone();
-        }
-        let updated_pres = pres.clone();
-        drop(pres);
-
-        self.sync_active_setlist_items(&[]).await;
-
-        let active_setlist = self.active_setlist.read().await.clone();
-
-        let _ = self.broadcast_tx.send(WsMessage::SyncState {
-            presentation: updated_pres,
-            media_items: Vec::new(),
-        });
-
-        if let Some(s) = active_setlist {
-            let _ = self
-                .broadcast_tx
-                .send(WsMessage::SetlistUpdated { setlist: s });
-        }
+    pub async fn remove_media_item(&self, id: &str) -> Result<bool, SetlistError> {
+        self.edit_items(
+            |items| {
+                let before = items.len();
+                items.retain(|m| m.id != id);
+                before != items.len()
+            },
+            Some(id),
+            false,
+        )
+        .await
     }
 
-    /// Reordena os itens da setlist ativa (ou move um item para o topo).
-    pub async fn reorder_media_items(&self, items: Vec<MediaItem>) {
-        let mut current_items = self.media_items.write().await;
-        *current_items = items.clone();
-        drop(current_items);
-
-        self.sync_active_setlist_items(&items).await;
-
-        let pres = self.presentation.read().await.clone();
-        let _ = self.broadcast_tx.send(WsMessage::SyncState {
-            presentation: pres,
-            media_items: items,
-        });
+    pub async fn clear_active_setlist_items(&self) -> Result<bool, SetlistError> {
+        self.edit_items(
+            |items| {
+                items.clear();
+                true
+            },
+            None,
+            true,
+        )
+        .await
     }
 
-    /// Renomeia um item da setlist ativa.
-    pub async fn rename_media_item(&self, item_id: &str, new_title: &str) -> bool {
-        let mut items = self.media_items.write().await;
-        let mut found = false;
-        for item in items.iter_mut() {
-            if item.id == item_id {
-                item.title = new_title.to_string();
-                found = true;
-                break;
-            }
-        }
-        let all_items = items.clone();
-        drop(items);
-
-        if found {
-            self.sync_active_setlist_items(&all_items).await;
-
-            let pres = self.presentation.read().await.clone();
-            let _ = self.broadcast_tx.send(WsMessage::SyncState {
-                presentation: pres,
-                media_items: all_items,
-            });
-        }
-
-        found
+    pub async fn reorder_media_items(&self, items: Vec<MediaItem>) -> Result<bool, SetlistError> {
+        self.edit_items(
+            |current| {
+                *current = items;
+                true
+            },
+            None,
+            false,
+        )
+        .await
     }
 
-    /// Troca a Setlist ativa.
-    pub async fn switch_active_setlist(&self, setlist_id: &str) -> Option<Setlist> {
-        let db_opt = self.db.as_ref()?;
-        let mut db = db_opt.lock().await;
+    pub async fn rename_media_item(&self, id: &str, title: &str) -> Result<bool, SetlistError> {
+        self.edit_items(
+            |items| {
+                let Some(item) = items.iter_mut().find(|m| m.id == id) else {
+                    return false;
+                };
+                item.title = title.into();
+                true
+            },
+            None,
+            false,
+        )
+        .await
+    }
 
-        if db.set_active_setlist(setlist_id).is_err() {
-            return None;
+    pub async fn save_setlist(&self, mut list: Setlist) -> Result<Setlist, SetlistError> {
+        let mut db = self
+            .db
+            .as_ref()
+            .ok_or(SetlistError::Unavailable)?
+            .lock()
+            .await;
+        if db
+            .get_active_setlist()?
+            .is_none_or(|active| active.id == list.id)
+        {
+            list.is_active = true;
         }
+        db.save_setlist(&list)?;
+        let saved = db.get_setlist(&list.id)?.ok_or(SetlistError::Conflict)?;
+        if saved.is_active {
+            self.publish_setlist(saved.clone(), None, false).await;
+        }
+        Ok(saved)
+    }
 
-        let setlist = db.get_active_setlist().ok()??;
-        drop(db);
+    pub async fn delete_setlist(&self, id: &str) -> Result<(), SetlistError> {
+        let mut db = self
+            .db
+            .as_ref()
+            .ok_or(SetlistError::Unavailable)?
+            .lock()
+            .await;
+        if let Some(next) = db.delete_setlist(id)? {
+            self.publish_setlist(next, None, false).await;
+        }
+        Ok(())
+    }
 
+    pub async fn switch_active_setlist(&self, id: &str) -> Result<Setlist, SetlistError> {
+        let mut db = self
+            .db
+            .as_ref()
+            .ok_or(SetlistError::Unavailable)?
+            .lock()
+            .await;
+        let next = db.set_active_setlist(id)?;
+        self.publish_setlist(next.clone(), None, false).await;
+        Ok(next)
+    }
+
+    async fn publish_setlist(&self, setlist: Setlist, stop: Option<&str>, clear: bool) {
         // Atualiza memória
         let mut active_ref = self.active_setlist.write().await;
         *active_ref = Some(setlist.clone());
@@ -342,6 +353,11 @@ impl AppState {
         drop(items_ref);
 
         let mut pres = self.presentation.write().await;
+        if pres.active_media_id.is_some() && (clear || pres.active_media_id.as_deref() == stop) {
+            pres.active_media_id = None;
+            pres.active_slide_index = None;
+            pres.display_mode = DisplayMode::ClearText;
+        }
         pres.active_setlist_id = Some(setlist.id.clone());
         pres.setlist_wallpaper_path = setlist.wallpaper_path.clone();
         pres.setlist_wallpaper_mode = setlist.wallpaper_mode.clone();
@@ -356,11 +372,9 @@ impl AppState {
             presentation: updated_pres,
             media_items: setlist.items.clone(),
         });
-        let _ = self.broadcast_tx.send(WsMessage::SetlistUpdated {
-            setlist: setlist.clone(),
-        });
-
-        Some(setlist)
+        let _ = self
+            .broadcast_tx
+            .send(WsMessage::SetlistUpdated { setlist });
     }
 
     /// Recarrega todo o estado em memória a partir do banco de dados (após uma restauração de backup)
@@ -408,18 +422,6 @@ impl AppState {
         let _ = self
             .broadcast_tx
             .send(WsMessage::ReloadClients { target: None });
-    }
-
-    /// Sincroniza a lista de itens com a setlist ativa no banco.
-    async fn sync_active_setlist_items(&self, items: &[MediaItem]) {
-        let mut active = self.active_setlist.write().await;
-        if let Some(ref mut s) = *active {
-            s.items = items.to_vec();
-            if let Some(ref db_opt) = self.db {
-                let mut db = db_opt.lock().await;
-                let _ = db.save_setlist(s);
-            }
-        }
     }
 
     /// Dispara um slide específico de uma mídia para o modo ao vivo.

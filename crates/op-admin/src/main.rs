@@ -469,6 +469,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_setlist_write_does_not_publish_or_change_items() {
+        let (state, _dir) = mock_state_with_db();
+        let before = state.media_items.read().await.clone();
+        let mut events = state.broadcast_tx.subscribe();
+        let conn = rusqlite::Connection::open(&state.session.db_path).unwrap();
+        conn.execute_batch("CREATE TRIGGER reject_write BEFORE UPDATE ON setlists BEGIN SELECT RAISE(ABORT,'rejected'); END;").unwrap();
+        assert!(state.clear_active_setlist_items().await.is_err());
+        assert_eq!(*state.media_items.read().await, before);
+        assert_eq!(
+            state.active_setlist.read().await.as_ref().unwrap().items,
+            before
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn switching_before_queued_edit_protects_successor() {
+        let (state, _dir) = mock_state_with_db();
+        let mut next = state.active_setlist.read().await.clone().unwrap();
+        next.id = "next".into();
+        next.is_active = false;
+        state.save_setlist(next.clone()).await.unwrap();
+        let guard = state.db.as_ref().unwrap().lock().await;
+        let (switch, edit, ()) = tokio::join!(biased;
+            state.switch_active_setlist("next"),
+            state.clear_active_setlist_items(),
+            async {drop(guard)}
+        );
+        assert_eq!(switch.unwrap().id, "next");
+        assert!(matches!(edit, Err(state::SetlistError::Conflict)));
+        assert_eq!(*state.media_items.read().await, next.items);
+        let reopened = op_db::Database::open(std::path::Path::new(&state.session.db_path)).unwrap();
+        assert_eq!(
+            reopened.get_active_setlist().unwrap().unwrap().items,
+            next.items
+        );
+    }
+
+    #[tokio::test]
+    async fn setlist_router_protects_last_and_selects_successor() {
+        let (state, _dir) = mock_state_with_db();
+        let app = build_router(state.clone());
+        let request = |method: &str, path: &str| {
+            app.clone().oneshot(
+                axum::http::Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            request("POST", "/api/setlists/missing/active")
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let path = "/api/setlists/setlist-default";
+        assert_eq!(
+            request("DELETE", path).await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+        let mut other = state.active_setlist.read().await.clone().unwrap();
+        other.id = "other".into();
+        other.is_active = false;
+        state.save_setlist(other).await.unwrap();
+        assert_eq!(
+            request("DELETE", path).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            state.presentation.read().await.active_setlist_id.as_deref(),
+            Some("other")
+        );
+        assert_eq!(
+            request("DELETE", path).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
     async fn setlist_api_distinguishes_unavailable_empty_and_corrupt() {
         async fn list(state: AppState) -> (StatusCode, serde_json::Value) {
             let res = build_router(state)
@@ -1317,7 +1402,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_timer_presentation_reset_and_stop_behavior() {
-        let state = mock_state();
+        let (state, _dir) = mock_state_with_db();
         let mut slide = op_core::Slide::new("s1", "Timer 3m", "180");
         slide.lower_content = Some("O culto começará em instantes".into());
         let timer_item = op_core::MediaItem {
@@ -1331,7 +1416,7 @@ mod tests {
             lower_image_url: None,
             audio_url: None,
         };
-        state.add_media_item(timer_item).await;
+        state.add_media_item(timer_item).await.unwrap();
 
         // 1. Ao selecionar/apresentar o timer, inicia contagem, reseta tempo e define a mensagem de palco
         state.select_slide("timer-culto".into(), 0).await;
@@ -1999,7 +2084,7 @@ mod tests {
             lower_image_url: None,
             audio_url: None,
         };
-        state.add_media_item(item).await;
+        state.add_media_item(item).await.unwrap();
         assert_eq!(state.media_items.read().await.len(), initial_len + 1);
 
         // Dispara live do item

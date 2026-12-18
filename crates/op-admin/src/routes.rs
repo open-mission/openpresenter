@@ -1374,7 +1374,10 @@ async fn save_song(
 
     if payload.add_to_setlist || is_already_in_setlist {
         let media_item = payload.song.clone().into_media_item();
-        state.add_media_item(media_item).await;
+        state
+            .add_media_item(media_item)
+            .await
+            .map_err(setlist_error)?;
     }
 
     let details = format!("Música salva no catálogo: '{}'", payload.song.title);
@@ -1926,16 +1929,42 @@ async fn fetch_online_lyrics(
     }
 }
 
+fn setlist_error(error: crate::state::SetlistError) -> (StatusCode, String) {
+    use crate::state::SetlistError;
+    match error {
+        SetlistError::Unavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Banco de dados indisponível".into(),
+        ),
+        SetlistError::Database(op_db::DbError::SetlistNotFound) => {
+            (StatusCode::NOT_FOUND, "Setlist não encontrada".into())
+        }
+        SetlistError::Database(op_db::DbError::LastSetlist) => (
+            StatusCode::CONFLICT,
+            "Não é possível excluir a última setlist".into(),
+        ),
+        SetlistError::Conflict => (
+            StatusCode::CONFLICT,
+            "A setlist ativa mudou. Atualize a programação.".into(),
+        ),
+        SetlistError::Database(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Falha ao gravar a setlist".into(),
+        ),
+    }
+}
+
 async fn add_to_setlist(
     State(state): State<AppState>,
     Json(payload): Json<AddToSetlistPayload>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     if let Some(item) = payload.item {
         let details = format!("Item '{}' adicionado à setlist", item.title);
+        state.add_media_item(item).await.map_err(setlist_error)?;
         state
             .log_action("setlist_item_added", "setlists", &details, None)
             .await;
-        state.add_media_item(item).await;
+
         return Ok(StatusCode::OK);
     }
 
@@ -1950,7 +1979,10 @@ async fn add_to_setlist(
             Ok(Some(song)) => {
                 let media_item = song.into_media_item();
                 drop(db_guard);
-                state.add_media_item(media_item).await;
+                state
+                    .add_media_item(media_item)
+                    .await
+                    .map_err(setlist_error)?;
                 return Ok(StatusCode::OK);
             }
             Ok(None) => return Err((StatusCode::NOT_FOUND, "Música não encontrada".into())),
@@ -1982,21 +2014,8 @@ async fn save_setlist(
     State(state): State<AppState>,
     Json(setlist): Json<Setlist>,
 ) -> Result<(StatusCode, Json<Setlist>), (StatusCode, String)> {
-    let db = state.db.as_ref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Banco de dados indisponível".into(),
-    ))?;
-    let mut db_guard = db.lock().await;
-    if let Err(e) = db_guard.save_setlist(&setlist) {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-    }
-    drop(db_guard);
-
-    if setlist.is_active {
-        state.switch_active_setlist(&setlist.id).await;
-    }
-
-    Ok((StatusCode::OK, Json(setlist)))
+    let saved = state.save_setlist(setlist).await.map_err(setlist_error)?;
+    Ok((StatusCode::OK, Json(saved)))
 }
 
 async fn get_setlist(
@@ -2019,39 +2038,34 @@ async fn delete_setlist(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    let db = state.db.as_ref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Banco de dados indisponível".into(),
-    ))?;
-    let mut db_guard = db.lock().await;
-    match db_guard.delete_setlist(&id) {
-        Ok(true) => Ok(StatusCode::NO_CONTENT),
-        Ok(false) => Err((StatusCode::NOT_FOUND, "Setlist não encontrada".into())),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-    }
+    state.delete_setlist(&id).await.map_err(setlist_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn activate_setlist(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Setlist>, (StatusCode, String)> {
-    match state.switch_active_setlist(&id).await {
-        Some(s) => {
-            let details = format!("Setlist '{}' ativada", s.title);
-            state
-                .log_action("setlist_activated", "setlists", &details, None)
-                .await;
-            Ok(Json(s))
-        }
-        None => Err((StatusCode::NOT_FOUND, "Setlist não encontrada".into())),
-    }
+    let saved = state
+        .switch_active_setlist(&id)
+        .await
+        .map_err(setlist_error)?;
+    let details = format!("Setlist '{}' ativada", saved.title);
+    state
+        .log_action("setlist_activated", "setlists", &details, None)
+        .await;
+    Ok(Json(saved))
 }
 
 async fn remove_setlist_item(
     State(state): State<AppState>,
     Json(payload): Json<RemoveItemPayload>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    if state.remove_media_item(&payload.item_id).await {
+    if state
+        .remove_media_item(&payload.item_id)
+        .await
+        .map_err(setlist_error)?
+    {
         Ok(StatusCode::OK)
     } else {
         Err((
@@ -2061,8 +2075,13 @@ async fn remove_setlist_item(
     }
 }
 
-async fn clear_setlist_items(State(state): State<AppState>) -> StatusCode {
-    state.clear_active_setlist_items().await;
+async fn clear_setlist_items(
+    State(state): State<AppState>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    state
+        .clear_active_setlist_items()
+        .await
+        .map_err(setlist_error)?;
     state
         .log_action(
             "setlist_cleared",
@@ -2071,15 +2090,18 @@ async fn clear_setlist_items(State(state): State<AppState>) -> StatusCode {
             None,
         )
         .await;
-    StatusCode::OK
+    Ok(StatusCode::OK)
 }
 
 async fn reorder_setlist_items(
     State(state): State<AppState>,
     Json(payload): Json<ReorderItemsPayload>,
-) -> StatusCode {
-    state.reorder_media_items(payload.items).await;
-    StatusCode::OK
+) -> Result<StatusCode, (StatusCode, String)> {
+    state
+        .reorder_media_items(payload.items)
+        .await
+        .map_err(setlist_error)?;
+    Ok(StatusCode::OK)
 }
 
 async fn rename_setlist_item(
@@ -2089,6 +2111,7 @@ async fn rename_setlist_item(
     if state
         .rename_media_item(&payload.item_id, &payload.new_title)
         .await
+        .map_err(setlist_error)?
     {
         Ok(StatusCode::OK)
     } else {

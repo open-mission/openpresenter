@@ -130,7 +130,7 @@ pub async fn get_openapi_spec() -> impl IntoResponse {
 }
 
 fn build_openapi_spec() -> Value {
-    json!({
+    let mut spec = json!({
       "openapi": "3.0.3",
       "info": {
         "title": "OpenPresenter Minimal API",
@@ -441,25 +441,6 @@ fn build_openapi_spec() -> Value {
             "responses": { "200": { "description": "Música salva." } }
           }
         },
-        "/api/setlists": {
-          "get": {
-            "tags": ["Setlists"],
-            "summary": "Listar setlists de cultos",
-            "responses": {
-              "200": { "description": "Lista de setlists.", "content": { "application/json": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SetlistSummary" } }, "example": []
-              } } },
-              "500": { "description": "Falha na leitura.", "content": { "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" },
-                "example": { "code": "setlist_read_failed", "message": "Não foi possível ler as setlists.", "request_id": 1 }
-              } } },
-              "503": { "description": "Banco indisponível.", "content": { "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" },
-                "example": { "code": "database_unavailable", "message": "Banco de dados indisponível.", "request_id": 2 }
-              } } }
-            }
-          }
-        },
         "/api/bibles": {
           "get": {
             "tags": ["Bibles"],
@@ -705,5 +686,58 @@ fn build_openapi_spec() -> Value {
           }
         }
       }
-    })
+    });
+    let paths = spec["paths"].as_object_mut().expect("paths é um objeto");
+    paths.extend(setlist_paths());
+    spec
+}
+
+fn setlist_paths() -> serde_json::Map<String, Value> {
+    let Value::Object(paths) = json!({
+        "/api/setlists/{id}": {
+          "delete": {
+            "tags": ["Setlists"], "summary": "Excluir e selecionar a sucessora se necessário",
+            "parameters": [{"in":"path", "name":"id", "required":true, "schema":{"type":"string"}}],
+            "responses": {
+              "204":{"description":"Exclusão confirmada."}, "404":{"description":"Setlist ausente."},
+              "409":{"description":"Última setlist protegida."}, "500":{"description":"Falha na gravação."},
+              "503":{"description":"Banco indisponível."}
+            }
+          }
+        },
+        "/api/setlists/{id}/active": {
+          "post": {
+            "tags":["Setlists"], "summary":"Ativar uma setlist",
+            "parameters":[{"in":"path","name":"id","required":true,"schema":{"type":"string"}}],
+            "responses":{
+              "200":{"description":"Setlist ativa.", "content":{"application/json":{"schema":{"type":"object","required":["id","title","is_active","items"],"properties":{
+                "id":{"type":"string"},"title":{"type":"string"},"is_active":{"type":"boolean"},"items":{"type":"array","items":{"type":"object"}}
+              }}}}},
+              "404":{"description":"Setlist ausente."},"500":{"description":"Falha na ativação."},"503":{"description":"Banco indisponível."}
+            }
+          }
+        },
+        "/api/setlists": {
+          "get": {
+            "tags": ["Setlists"],
+            "summary": "Listar setlists de cultos",
+            "responses": {
+              "200": { "description": "Lista de setlists.", "content": { "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SetlistSummary" } }, "example": []
+              } } },
+              "500": { "description": "Falha na leitura.", "content": { "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" },
+                "example": { "code": "setlist_read_failed", "message": "Não foi possível ler as setlists.", "request_id": 1 }
+              } } },
+              "503": { "description": "Banco indisponível.", "content": { "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" },
+                "example": { "code": "database_unavailable", "message": "Banco de dados indisponível.", "request_id": 2 }
+              } } }
+            }
+          }
+        },
+    }) else {
+        unreachable!()
+    };
+    paths
 }

@@ -17,6 +17,8 @@ use thiserror::Error;
 /// Erros da camada de banco de dados.
 #[derive(Debug, Error)]
 pub enum DbError {
+    #[error("não é possível excluir a última setlist")]
+    LastSetlist,
     #[error("não foi possível serializar os itens da setlist")]
     SetlistEncoding(#[source] serde_json::Error),
     #[error("setlist não encontrada")]
@@ -991,31 +993,46 @@ impl Database {
         Ok(summaries)
     }
 
-    /// Remove uma Setlist pelo seu ID.
-    pub fn delete_setlist(&mut self, id: &str) -> Result<bool, DbError> {
-        let count = self
-            .conn
-            .execute("DELETE FROM setlists WHERE id = ?1", rusqlite::params![id])
-            .map_err(DbError::Write)?;
-        Ok(count > 0)
+    /// A exclusão e a escolha da sucessora são confirmadas juntas.
+    pub fn delete_setlist(&mut self, id: &str) -> Result<Option<Setlist>, DbError> {
+        let tx = self.conn.unchecked_transaction().map_err(DbError::Write)?;
+        if tx
+            .execute("DELETE FROM setlists WHERE id=?1", [id])
+            .map_err(DbError::Write)?
+            == 0
+        {
+            return Err(DbError::SetlistNotFound);
+        }
+        let successor = if self.get_active_setlist()?.is_none() {
+            let changed=tx.execute("UPDATE setlists SET is_active=1 WHERE id=(SELECT id FROM setlists ORDER BY updated_at DESC, id ASC LIMIT 1)",[]).map_err(DbError::Write)?;
+            if changed == 0 {
+                return Err(DbError::LastSetlist);
+            }
+            Some(self.get_active_setlist()?.ok_or(DbError::SetlistNotFound)?)
+        } else {
+            None
+        };
+        tx.commit().map_err(DbError::Write)?;
+        Ok(successor)
     }
 
-    /// Define uma Setlist como a ativa no momento.
-    pub fn set_active_setlist(&mut self, id: &str) -> Result<(), DbError> {
-        let tx = self.conn.transaction().map_err(DbError::Write)?;
-        tx.execute("UPDATE setlists SET is_active = 0", [])
+    /// Valida os itens antes de confirmar a troca.
+    pub fn set_active_setlist(&mut self, id: &str) -> Result<Setlist, DbError> {
+        let tx = self.conn.unchecked_transaction().map_err(DbError::Write)?;
+        tx.execute("UPDATE setlists SET is_active=0 WHERE is_active=1", [])
             .map_err(DbError::Write)?;
         let affected = tx
             .execute(
-                "UPDATE setlists SET is_active = 1, updated_at = ?2 WHERE id = ?1",
+                "UPDATE setlists SET is_active=1, updated_at=?2 WHERE id=?1",
                 rusqlite::params![id, format_timestamp(Utc::now())],
             )
             .map_err(DbError::Write)?;
         if affected != 1 {
             return Err(DbError::SetlistNotFound);
         }
+        let active = self.get_active_setlist()?.ok_or(DbError::SetlistNotFound)?;
         tx.commit().map_err(DbError::Write)?;
-        Ok(())
+        Ok(active)
     }
 
     /// Busca a Setlist atualmente ativa.
@@ -3490,7 +3507,20 @@ mod tests {
         assert_eq!(active2.id, "set-2");
 
         // Deleta
-        assert!(db.delete_setlist("set-1").unwrap());
+        assert!(db.delete_setlist("set-1").unwrap().is_none());
+        assert!(matches!(
+            db.delete_setlist("set-2"),
+            Err(DbError::LastSetlist)
+        ));
+        db.save_setlist(&s1).unwrap();
+        db.conn
+            .execute("UPDATE setlists SET items_json='[' WHERE id='set-2'", [])
+            .unwrap();
+        assert!(db.delete_setlist("set-1").is_err());
+        assert!(db.set_active_setlist("set-2").is_err());
+        assert_eq!(db.get_active_setlist().unwrap().unwrap().id, "set-1");
+        db.save_setlist(&s2).unwrap();
+        assert_eq!(db.delete_setlist("set-1").unwrap().unwrap().id, "set-2");
         assert_eq!(db.list_setlists().unwrap().len(), 1);
     }
 
