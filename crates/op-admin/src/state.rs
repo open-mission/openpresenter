@@ -13,6 +13,7 @@ const BROADCAST_CAPACITY: usize = 128;
 
 /// Trabalho do consumidor de auditoria dos comandos ao vivo.
 enum Audit {
+    Wallpaper(Option<String>, Option<String>),
     Record(CreateActionLog, String),
     Flush(tokio::sync::oneshot::Sender<()>),
 }
@@ -115,6 +116,24 @@ impl AppState {
         tokio::spawn(async move {
             while let Some(job) = pending.recv().await {
                 match job {
+                    Audit::Wallpaper(path, mode) => {
+                        let Some(db) = writer.clone() else { continue };
+                        let result =
+                            tokio::task::spawn_blocking(move || -> Result<(), op_db::DbError> {
+                                let db = db.blocking_lock();
+                                if let Some(path) = path {
+                                    db.set_setting("lyrics_background_path", &path)?;
+                                }
+                                if let Some(mode) = mode {
+                                    db.set_setting("lyrics_background_mode", &mode)?;
+                                }
+                                Ok(())
+                            })
+                            .await;
+                        if !matches!(result, Ok(Ok(()))) {
+                            tracing::error!("Falha ao salvar preferência de fundo");
+                        }
+                    }
                     Audit::Flush(done) => {
                         let _ = done.send(());
                     }
@@ -553,20 +572,12 @@ impl AppState {
         let updated = state.clone();
         drop(state);
 
-        // Salva a preferência nas configurações do banco de dados
-        if let Some(ref db_opt) = self.db {
-            let db = db_opt.lock().await;
-            if let Some(ref p) = path {
-                let _ = db.set_setting("lyrics_background_path", p);
-            }
-            if let Some(ref m) = mode {
-                let _ = db.set_setting("lyrics_background_mode", m);
-            }
-        }
-
         let _ = self.broadcast_tx.send(WsMessage::StateUpdated {
             presentation: updated.clone(),
         });
+        if self.audit.send(Audit::Wallpaper(path, mode)).await.is_err() {
+            tracing::error!("Fila de persistência indisponível");
+        }
 
         updated
     }

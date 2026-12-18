@@ -1,3 +1,4 @@
+use crate::live::LiveCommand;
 use axum::{
     Router,
     extract::{
@@ -154,89 +155,43 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         media_id,
                         slide_index,
                     }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let details = format!(
-                            "Slide {} selecionado na mídia '{}'",
-                            slide_index + 1,
-                            media_id
-                        );
-                        state.select_slide(media_id, slide_index).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "slide_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
+                            .execute_live(
+                                LiveCommand::Slide(media_id, slide_index),
+                                origin.as_ref(),
                             )
                             .await;
                     }
                     Ok(WsMessage::SetDisplayMode { mode }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let mode_label = match mode {
-                            op_core::DisplayMode::Live => "Ao Vivo",
-                            op_core::DisplayMode::Blackout => "Blackout (Tela Preta)",
-                            op_core::DisplayMode::ClearText => "Texto Oculto (Papel de Parede)",
-                        };
-                        let details = format!("Modo de exibição alterado para {}", mode_label);
-                        state.set_display_mode(mode).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "display_mode_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::Mode(mode), origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::StopPresentation) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.stop_presentation().await;
-                        state
-                            .queue_live_action(
-                                "presentation_stop",
-                                "presentation",
-                                "Apresentação parada",
-                                conn_info.as_ref(),
-                            )
-                            .await;
+                        let origin = state.get_connection_info(&conn_id).await;
+                        state.execute_live(LiveCommand::Stop, origin.as_ref()).await;
                     }
                     Ok(WsMessage::SetWallpaper { path, mode }) => {
                         state.set_wallpaper(path, mode).await;
                     }
                     Ok(WsMessage::StartTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.start_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_start",
-                                "timer",
-                                "Cronômetro iniciado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::StartTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::PauseTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.pause_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_pause",
-                                "timer",
-                                "Cronômetro pausado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::PauseTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::ResetTimer) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        state.reset_timer().await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "timer_reset",
-                                "timer",
-                                "Cronômetro reiniciado",
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::ResetTimer, origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::SetTimer {
@@ -252,44 +207,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         state.set_timer_overtime(allow_overtime).await;
                     }
                     Ok(WsMessage::QuickPresentMedia { item, slide_index }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let category = match item.kind {
-                            op_core::MediaKind::Scripture => "bibles",
-                            _ => "presentation",
-                        };
-                        let details = format!(
-                            "Apresentação rápida de '{}' (slide {})",
-                            item.title,
-                            slide_index.unwrap_or(0) + 1
-                        );
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .quick_present_media_with_slide(item, slide_index.unwrap_or(0))
-                            .await;
-                        state
-                            .queue_live_action(
-                                "quick_present_start",
-                                category,
-                                &details,
-                                conn_info.as_ref(),
+                            .execute_live(
+                                LiveCommand::Quick(item, slide_index.unwrap_or(0)),
+                                origin.as_ref(),
                             )
                             .await;
                     }
                     Ok(WsMessage::SetStageMessage { message }) => {
-                        let conn_info = state.get_connection_info(&conn_id).await;
-                        let details = match &message {
-                            Some(m) if !m.trim().is_empty() => {
-                                format!("Mensagem para o palco definida: '{}'", m)
-                            }
-                            _ => "Mensagem para o palco removida".to_string(),
-                        };
-                        state.set_stage_message(message).await;
+                        let origin = state.get_connection_info(&conn_id).await;
                         state
-                            .queue_live_action(
-                                "stage_message_change",
-                                "presentation",
-                                &details,
-                                conn_info.as_ref(),
-                            )
+                            .execute_live(LiveCommand::Stage(message), origin.as_ref())
                             .await;
                     }
                     Ok(WsMessage::UpdateAudioPlayback {

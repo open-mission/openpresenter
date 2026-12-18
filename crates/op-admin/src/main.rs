@@ -3,6 +3,7 @@
 mod api_docs;
 mod api_error;
 pub mod backup;
+mod live;
 pub mod metrics;
 mod online_lyrics;
 pub mod process;
@@ -824,6 +825,60 @@ mod tests {
                 .get(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
                 .map(|v| v.to_str().unwrap()),
             Some("*")
+        );
+    }
+
+    #[tokio::test]
+    async fn live_http_commands_apply_in_order_without_waiting_for_writes() {
+        let (state, _dir) = mock_state_with_db();
+        let app = build_router(state.clone());
+        let db = state.db.as_ref().unwrap();
+        let guard = db.lock().await;
+        let mut events = state.broadcast_tx.subscribe();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            for (path, payload) in [
+                ("live", r#"{"media_id":"song-1","slide_index":1}"#),
+                ("wallpaper", r#"{"path":"test.svg","mode":"contain"}"#),
+                ("stop", ""),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        axum::http::Request::builder()
+                            .method("POST")
+                            .uri(format!("/api/presentation/{path}"))
+                            .header("content-type", "application/json")
+                            .body(axum::body::Body::from(payload))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(matches!(
+                    events.recv().await.unwrap(),
+                    op_core::WsMessage::StateUpdated { .. }
+                ));
+            }
+        })
+        .await
+        .unwrap();
+        assert!(state.presentation.read().await.active_media_id.is_none());
+        drop(guard);
+        state.flush_audit().await;
+        assert_eq!(
+            db.lock()
+                .await
+                .get_setting("lyrics_background_path")
+                .unwrap()
+                .as_deref(),
+            Some("test.svg")
+        );
+        let logs = state.get_action_logs(10, 0, Some("presentation")).await;
+        assert_eq!(
+            logs.iter()
+                .map(|log| log.action.as_str())
+                .collect::<Vec<_>>(),
+            ["presentation_stop", "slide_change"]
         );
     }
 

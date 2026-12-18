@@ -1,3 +1,4 @@
+use crate::live::LiveCommand;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -729,7 +730,10 @@ async fn select_live_slide(
     Json(payload): Json<SelectSlideRequest>,
 ) -> Json<PresentationState> {
     let updated = state
-        .select_slide(payload.media_id, payload.slide_index)
+        .execute_live(
+            LiveCommand::Slide(payload.media_id, payload.slide_index),
+            None,
+        )
         .await;
     Json(updated)
 }
@@ -738,7 +742,9 @@ async fn set_display_mode(
     State(state): State<AppState>,
     Json(payload): Json<SetModeRequest>,
 ) -> Json<PresentationState> {
-    let updated = state.set_display_mode(payload.mode).await;
+    let updated = state
+        .execute_live(LiveCommand::Mode(payload.mode), None)
+        .await;
     Json(updated)
 }
 
@@ -759,7 +765,7 @@ pub struct SetWallpaperRequest {
 }
 
 async fn stop_presentation(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.stop_presentation().await;
+    let updated = state.execute_live(LiveCommand::Stop, None).await;
     Json(updated)
 }
 
@@ -783,7 +789,10 @@ async fn quick_present_media(
     Json(payload): Json<QuickMediaRequest>,
 ) -> Json<PresentationState> {
     let updated = state
-        .quick_present_media_with_slide(payload.item, payload.slide_index.unwrap_or(0))
+        .execute_live(
+            LiveCommand::Quick(payload.item, payload.slide_index.unwrap_or(0)),
+            None,
+        )
         .await;
     Json(updated)
 }
@@ -924,17 +933,17 @@ async fn get_timer(State(state): State<AppState>) -> Json<op_core::TimerState> {
 }
 
 async fn start_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.start_timer().await;
+    let updated = state.execute_live(LiveCommand::StartTimer, None).await;
     Json(updated)
 }
 
 async fn pause_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.pause_timer().await;
+    let updated = state.execute_live(LiveCommand::PauseTimer, None).await;
     Json(updated)
 }
 
 async fn reset_timer(State(state): State<AppState>) -> Json<PresentationState> {
-    let updated = state.reset_timer().await;
+    let updated = state.execute_live(LiveCommand::ResetTimer, None).await;
     Json(updated)
 }
 
@@ -964,7 +973,9 @@ async fn set_stage_message(
     State(state): State<AppState>,
     Json(payload): Json<StageMessageRequest>,
 ) -> Json<PresentationState> {
-    let updated = state.set_stage_message(payload.message).await;
+    let updated = state
+        .execute_live(LiveCommand::Stage(payload.message), None)
+        .await;
     Json(updated)
 }
 
