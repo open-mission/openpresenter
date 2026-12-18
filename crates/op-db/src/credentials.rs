@@ -14,18 +14,7 @@ pub(super) fn store(tx: &Transaction<'_>, id: &str, pin: &str) -> Result<(), DbE
             .map_err(DbError::Write)?;
         return Ok(());
     }
-    let mut salt = [0; 16];
-    SystemRandom::new()
-        .fill(&mut salt)
-        .map_err(|_| DbError::Credential)?;
-    let mut verifier = [0; 32];
-    pbkdf2::derive(
-        PBKDF2_HMAC_SHA256,
-        ITERATIONS,
-        &salt,
-        pin.as_bytes(),
-        &mut verifier,
-    );
+    let (salt, verifier) = derive_pin(pin)?;
     tx.execute(
         "INSERT OR REPLACE INTO member_credentials(member_id,salt,verifier) VALUES (?1,?2,?3)",
         params![id, salt, verifier],
@@ -52,7 +41,64 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite_migration::HookResult {
     Ok(())
 }
 
+fn derive_pin(pin: &str) -> Result<([u8; 16], [u8; 32]), DbError> {
+    let mut salt = [0; 16];
+    SystemRandom::new()
+        .fill(&mut salt)
+        .map_err(|_| DbError::Credential)?;
+    let mut verifier = [0; 32];
+    pbkdf2::derive(
+        PBKDF2_HMAC_SHA256,
+        ITERATIONS,
+        &salt,
+        pin.as_bytes(),
+        &mut verifier,
+    );
+    Ok((salt, verifier))
+}
+
 impl Database {
+    pub fn set_network_pin(&self, pin: &str) -> Result<(), DbError> {
+        if pin.is_empty() {
+            self.conn
+                .execute("DELETE FROM network_admin", [])
+                .map_err(DbError::Write)?;
+        } else {
+            let (salt, verifier) = derive_pin(pin)?;
+            self.conn
+                .execute(
+                    "INSERT OR REPLACE INTO network_admin VALUES(1,?1,?2)",
+                    params![salt, verifier],
+                )
+                .map_err(DbError::Write)?;
+        }
+        Ok(())
+    }
+    pub fn network_pin_enabled(&self) -> Result<bool, DbError> {
+        self.conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM network_admin)", [], |r| {
+                r.get(0)
+            })
+            .map_err(DbError::Read)
+    }
+    /// Permite liberar o banco antes da derivação do PIN.
+    pub fn network_pin_check(&self) -> Result<impl FnOnce(&str) -> bool + Send + use<>, DbError> {
+        let record = self
+            .conn
+            .query_row(
+                "SELECT salt, verifier FROM network_admin WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()
+            .map_err(DbError::Read)?;
+        Ok(move |pin: &str| {
+            record.is_some_and(|(salt, hash)| {
+                pbkdf2::verify(PBKDF2_HMAC_SHA256, ITERATIONS, &salt, pin.as_bytes(), &hash).is_ok()
+            })
+        })
+    }
+
     pub fn verify_member_pin(&self, id: &str, pin: &str) -> Result<bool, DbError> {
         let stored=self.conn.query_row("SELECT c.salt,c.verifier FROM team_members m LEFT JOIN member_credentials c ON c.member_id=m.id WHERE m.id=?1 AND m.is_active=1",[id],|r|Ok((r.get::<_,Option<Vec<u8>>>(0)?,r.get::<_,Option<Vec<u8>>>(1)?))).optional().map_err(DbError::Read)?;
         Ok(match stored {
@@ -68,6 +114,23 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn network_pin_survives_restart_but_not_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("panel.db");
+        let backup = dir.path().join("backup.db");
+        let db = Database::open(&path).unwrap();
+        assert!(!db.network_pin_enabled().unwrap());
+        db.set_network_pin("0234").unwrap();
+        drop(db);
+        let mut db = Database::open(&path).unwrap();
+        assert!(db.network_pin_check().unwrap()("0234"));
+        assert!(!db.network_pin_check().unwrap()("234"));
+        db.backup_to_file(&backup).unwrap();
+        db.restore_from_file(&backup).unwrap();
+        assert!(!db.network_pin_enabled().unwrap());
+    }
+
     #[test]
     fn restore_migrates_legacy_pin_and_removes_operator_secret() {
         let dir = tempfile::tempdir().unwrap();

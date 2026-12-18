@@ -8,7 +8,7 @@ Referências: [Diagnóstico e critérios de aceite](../specs/2026-12-17-evolucao
 
 ## 1. Cobertura
 
-O roteador original tem 89 caminhos de API e 108 operações. O módulo de acesso adiciona nove caminhos, um método em cada. São 98 caminhos de API e 117 operações, além de cinco operações de infraestrutura fora de `/api` e do upgrade WS. O OpenAPI offline cobre 36 caminhos e 47 operações. As 70 operações restantes estão marcadas na matriz. A cobertura de método e caminho não garante a completude dos schemas.
+O roteador original tem 89 caminhos de API e 108 operações. O módulo de acesso adiciona onze caminhos, um método em cada. São 100 caminhos de API e 119 operações, além de cinco operações de infraestrutura fora de `/api` e do upgrade WS. O OpenAPI offline cobre 38 caminhos e 49 operações. As 70 operações restantes estão marcadas na matriz. A cobertura de método e caminho não garante a completude dos schemas.
 
 ### Rotas encadeadas em `routes.rs` (16 caminhos → 35 operações)
 
@@ -43,7 +43,7 @@ Cada método abaixo tem linha própria nas tabelas da Seção 3:
 
 ### Política em vigor
 
-A [decisão de controle local](../decisions/0016-controle-local-e-remoto.md) rege a autorização em `access.rs`. A mesa tem acesso administrativo. O middleware recusa origem divergente, ignora identidade declarada pelo cliente e exige autorização antes do handler. Operações protegidas podem retornar 403, além dos códigos da tabela. A autorização WS é verificada em cada mensagem.
+Os ADRs [0016](../decisions/0016-controle-local-e-remoto.md) e [0018](../decisions/0018-mesa-em-rede.md) regem a autorização em `access.rs`. A sessão de mesa pela rede usa o papel externo `admin` com `local_admin=false`. A sessão informa se o acesso por PIN está habilitado em `panel_enabled`. A configuração do PIN, a importação de backup, a instalação e a reinicialização do servidor exigem mesa local. O middleware recusa origem divergente, ignora identidade declarada pelo cliente e exige autorização antes do handler. Operações protegidas podem retornar 403, além dos códigos da tabela. A autorização WS é verificada em cada mensagem.
 
 O canal de saída `/ws?output=1` é público e aceita apenas identificação de tela e ping. O canal anônimo em `/ws` aceita apenas ping. As saídas de leitura recebem conteúdo de projeção, arquivos de mídia, seis preferências visuais e a música em exibição. O status de rede é reduzido a nome e versão. Voluntários consultam a própria escala e podem responder somente por si. Operadores pareados consultam o catálogo e a programação e controlam a apresentação. Senhas e hashes não fazem parte das respostas. A sessão local antiga não dá privilégios.
 
@@ -53,6 +53,8 @@ O canal de saída `/ws?output=1` é público e aceita apenas identificação de 
 
 | Método | Caminho | Handler | Escopo | Entrada ou finalidade | Resposta | Consumidor | Acesso | OpenAPI |
 |---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/auth/panel` | `panel_login` | Interno | PIN da mesa | 200, 400, 401, 429 | AdminGate | Público | Sim |
+| `POST` | `/api/auth/panel-pin` | `configure_pin` | Interno | PIN ou vazio para remover | 204, 400, 403 | NetworkTab | Mesa local | Sim |
 | `GET` | `/api/auth/session` | `session` | Interno | Sessão atual | 200 | Inicialização | Público | Sim |
 | `GET` | `/api/auth/members` | `members` | Interno | Perfis sem dados de contato | 200 | RemoteLogin | Público | Sim |
 | `GET` | `/api/auth/departments` | `departments` | Interno | Departamentos resumidos | 200 | RemoteLogin | Público | Sim |
@@ -225,8 +227,8 @@ O canal de saída `/ws?output=1` é público e aceita apenas identificação de 
 |---|---|---|---|---|---|---|---|---|
 | `GET` | `/api/updater/check` | `check_updater` | Infraestrutura | — | `200 Json<UpdateCheckResponse>` (GitHub Releases + cache); `500` | `updater.ts` (`AdminView`, `SettingsModal`) | Mesa | Não |
 | `GET` | `/api/updater/status` | `get_updater_status` | Infraestrutura | — | `200 Json<UpdaterStatusPayload>` (`stage`, `last_check`) | `updater.ts` (`SettingsModal`) | Mesa | Não |
-| `POST` | `/api/updater/install` | `install_updater` | Infraestrutura | JSON `InstallUpdatePayload` (`download_url?`, `asset_name?`, `target_version?`) | `200 Json<Value>` (`status: "started"`); `400` sem URL/asset | `updater.ts` (`SettingsModal`) | Mesa | Não |
-| `POST` | `/api/updater/restart` | `restart_system` | Infraestrutura | — | `200 Json<Value>` (alias de `POST /api/system/restart`) | Sem consumidor ativo no frontend (`updater.ts` usa `/api/system/restart`) | Mesa | Não |
+| `POST` | `/api/updater/install` | `install_updater` | Infraestrutura | JSON `InstallUpdatePayload` (`download_url?`, `asset_name?`, `target_version?`) | `200 Json<Value>` (`status: "started"`); `400` sem URL/asset | `updater.ts` (`SettingsModal`) | Mesa local | Não |
+| `POST` | `/api/updater/restart` | `restart_system` | Infraestrutura | — | `200 Json<Value>` (alias de `POST /api/system/restart`) | Sem consumidor ativo no frontend (`updater.ts` usa `/api/system/restart`) | Mesa local | Não |
 
 ### 3.12 Backup e Restauração (3 operações)
 
@@ -234,7 +236,7 @@ O canal de saída `/ws?output=1` é público e aceita apenas identificação de 
 |---|---|---|---|---|---|---|---|---|
 | `GET` | `/api/backup/export` | `export_backup` | Infraestrutura | Query `BackupExportOptions` | `200 application/zip` (`.opbackup`); `500`; `503` | `FilesTab.svelte` | Mesa | Sim |
 | `POST` | `/api/backup/inspect` | `inspect_backup` | Infraestrutura | Body até `1 GiB`: binário ZIP (`PK`) ou JSON `BackupUploadPayload` | `200 Json<BackupInspectResult>`; `400`; `500` | `FilesTab.svelte` | Mesa | Sim |
-| `POST` | `/api/backup/import` | `import_backup` | Infraestrutura | Body até `1 GiB`: binário ZIP (`PK`) ou JSON `BackupUploadPayload` | `200 Json<BackupRestoreResult>` + `reload_from_database` (`SyncState` + `ReloadClients`); `400`; `500`; `503` | `FilesTab.svelte` | Mesa | Sim |
+| `POST` | `/api/backup/import` | `import_backup` | Infraestrutura | Body até `1 GiB`: binário ZIP (`PK`) ou JSON `BackupUploadPayload` | `200 Json<BackupRestoreResult>` + `reload_from_database` (`SyncState` + `ReloadClients`); `400`; `500`; `503` | `FilesTab.svelte` | Mesa local | Sim |
 
 ### 3.13 WebSocket e Fallback SPA (Exceções fora de `routes.rs`)
 

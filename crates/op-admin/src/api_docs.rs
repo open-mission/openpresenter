@@ -691,6 +691,14 @@ fn build_openapi_spec() -> Value {
     paths.extend(setlist_paths());
     for (name, method, summary, fields, status) in [
         ("session", "get", "Consultar sessão atual", &[][..], "200"),
+        ("panel", "post", "Entrar na mesa pela rede", &["pin"], "200"),
+        (
+            "panel-pin",
+            "post",
+            "Definir PIN da mesa localmente. Vazio desativa o acesso.",
+            &["pin"],
+            "204",
+        ),
         (
             "members",
             "get",

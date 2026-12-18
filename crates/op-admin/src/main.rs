@@ -760,7 +760,7 @@ mod tests {
         assert_eq!(logs[1].action, "slide_change");
     }
 
-    fn mock_state_with_db() -> (AppState, tempfile::TempDir) {
+    pub(super) fn mock_state_with_db() -> (AppState, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
         let db = op_db::Database::open(&db_path).unwrap();

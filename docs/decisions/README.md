@@ -21,6 +21,7 @@ Cada decisão arquitetural duradoura é registrada em um arquivo `NNNN-slug.md`,
 - [ADR 0015 — Suporte a Docker e Servidor Headless sem System Tray](0015-suporte-docker-e-servidor-headless-sem-system-tray.md)
 - [ADR 0016 — Mesa local, dispositivos pareados e saídas de leitura](0016-controle-local-e-remoto.md)
 - [ADR 0017 — Confirmação de setlists e entrega dos comandos ao vivo](0017-setlists-e-projecao.md)
+- [ADR 0018 — Mesa em rede](0018-mesa-em-rede.md)
 
 ## Formato
 

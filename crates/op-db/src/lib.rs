@@ -65,7 +65,7 @@ pub struct Database {
 
 impl Database {
     /// Número total de migrações registradas.
-    pub const MIGRATIONS_COUNT: u32 = 16;
+    pub const MIGRATIONS_COUNT: u32 = 17;
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
@@ -117,6 +117,7 @@ impl Database {
                 include_str!("../migrations/0016_member_credentials.sql"),
                 credentials::migrate,
             ),
+            M::up(include_str!("../migrations/0017_network_admin.sql")),
         ])
     }
 
@@ -191,6 +192,10 @@ impl Database {
         // 3. Aplica migrações na origem temporária se for necessário, para garantir compatibilidade
         let migrations = Self::migrations_for(&src)?;
         migrations.to_latest(&mut src).map_err(DbError::Migration)?;
+
+        // Uma restauração não deve reativar o PIN administrativo de outra instalação.
+        src.execute("DELETE FROM network_admin", [])
+            .map_err(DbError::Write)?;
 
         // 4. Transfere os dados para a conexão ativa via SQLite Backup API
         {
@@ -3207,7 +3212,7 @@ mod tests {
             let path = dir.path().join(format!("old-{active}.db"));
             let old = Database::open(&path).unwrap();
             old.conn
-                .execute_batch("DROP TABLE member_credentials; ALTER TABLE team_members ADD COLUMN pin TEXT; DROP INDEX idx_songs_title_nocase; DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
+                .execute_batch("DROP TABLE network_admin; DROP TABLE member_credentials; ALTER TABLE team_members ADD COLUMN pin TEXT; DROP INDEX idx_songs_title_nocase; DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
                 .unwrap();
             for id in ["b", "a", "c"] {
                 old.conn.execute("INSERT INTO setlists(id,title,is_active,created_at,updated_at) VALUES (?1,?1,?2,'',?3)",rusqlite::params![id,active,if id=="c"{"1"}else{"2"}]).unwrap();
