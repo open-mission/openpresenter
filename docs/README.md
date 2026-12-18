@@ -2,6 +2,11 @@
 
 Índice de toda a documentação do projeto.
 
+## Evolução da arquitetura · proposta de dezembro de 2026
+
+- [Diagnóstico de backend, dados, API e frontend](specs/2026-12-17-evolucao-arquitetura.md)
+- [Plano de execução por entregas pequenas](plans/2026-12-17-evolucao-arquitetura.md)
+
 ## Visão e fundação
 
 - [README do projeto](../README.md)
