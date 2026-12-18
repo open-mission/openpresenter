@@ -6,6 +6,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Corrigido
+- Tentar ativar uma setlist inexistente preserva a seleção anterior, inclusive após reiniciar.
+
 ### Desempenho
 - Comandos ao vivo via WebSocket aplicam a mudança antes de enfileirar a auditoria.
 

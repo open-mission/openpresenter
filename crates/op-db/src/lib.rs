@@ -17,6 +17,8 @@ use thiserror::Error;
 /// Erros da camada de banco de dados.
 #[derive(Debug, Error)]
 pub enum DbError {
+    #[error("setlist não encontrada")]
+    SetlistNotFound,
     #[error("não foi possível abrir o banco de dados")]
     Open(#[source] rusqlite::Error),
     #[error("falha ao aplicar as migrações do banco de dados")]
@@ -994,11 +996,15 @@ impl Database {
         let tx = self.conn.transaction().map_err(DbError::Write)?;
         tx.execute("UPDATE setlists SET is_active = 0", [])
             .map_err(DbError::Write)?;
-        tx.execute(
-            "UPDATE setlists SET is_active = 1, updated_at = ?2 WHERE id = ?1",
-            rusqlite::params![id, format_timestamp(Utc::now())],
-        )
-        .map_err(DbError::Write)?;
+        let affected = tx
+            .execute(
+                "UPDATE setlists SET is_active = 1, updated_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, format_timestamp(Utc::now())],
+            )
+            .map_err(DbError::Write)?;
+        if affected != 1 {
+            return Err(DbError::SetlistNotFound);
+        }
         tx.commit().map_err(DbError::Write)?;
         Ok(())
     }
@@ -3416,7 +3422,19 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, "set-1"); // active first
 
-        // Alterna ativa
+        assert!(db.set_active_setlist("missing").is_err());
+        drop(db);
+        let mut db = Database::open(&dir.path().join("open-presenter.db")).unwrap();
+        assert_eq!(db.get_active_setlist().unwrap().unwrap().id, "set-1");
+        db.set_active_setlist("set-2").unwrap();
+        assert_eq!(
+            db.list_setlists()
+                .unwrap()
+                .iter()
+                .filter(|s| s.is_active)
+                .count(),
+            1
+        );
         db.set_active_setlist("set-2").unwrap();
         let active2 = db.get_active_setlist().unwrap().unwrap();
         assert_eq!(active2.id, "set-2");
