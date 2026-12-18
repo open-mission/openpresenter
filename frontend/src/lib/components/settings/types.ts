@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'files'
   | 'outputs'
   | 'shortcuts'
+  | 'network'
   | 'logs'
   | 'about';
 
@@ -118,6 +119,9 @@ export const SETTINGS_TABS: SettingsTabMeta[] = [
     label: 'Aparência',
     group: 'system',
     keywords: 'tema claro escuro cor base destaque setlist notificações toast',
+  },
+  {
+    id: 'network', label: 'Acesso em rede', group: 'system', keywords: 'pin computador mesa painel acesso rede ip senha',
   },
   {
     id: 'shortcuts',

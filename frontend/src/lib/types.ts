@@ -584,6 +584,8 @@ export type AuthSessionRole = 'anonymous' | 'viewer' | 'member' | 'operator' | '
 
 export interface AuthSessionResponse {
   role: AuthSessionRole;
+  local_admin?: boolean;
+  panel_enabled?: boolean;
   member_id: string | null;
 }
 

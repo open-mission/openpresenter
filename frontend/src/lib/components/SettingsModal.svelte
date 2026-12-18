@@ -3,8 +3,10 @@
 </script>
 
 <script lang="ts">
+  import NetworkTab from './settings/tabs/NetworkTab.svelte';
   import { tick, onDestroy, untrack } from 'svelte';
   import {
+    Network,
     Palette,
     Keyboard,
     ListMusic,
@@ -111,6 +113,7 @@
 
   type IconComponent = typeof Palette;
   const TAB_ICONS: Record<SettingsTab, IconComponent> = {
+    network: Network,
     appearance: Palette,
     shortcuts: Keyboard,
     sections: ListMusic,
@@ -1091,6 +1094,8 @@
               {openSelectId}
               onSetOpenSelect={(id) => (openSelectId = id)}
             />
+          {:else if activeTab === 'network'}
+            <NetworkTab />
           {:else if activeTab === 'shortcuts'}
             <ShortcutsTab />
           {:else if activeTab === 'sections'}
