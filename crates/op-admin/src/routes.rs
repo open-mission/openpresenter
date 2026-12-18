@@ -1964,14 +1964,18 @@ async fn add_to_setlist(
     ))
 }
 
-async fn list_setlists(State(state): State<AppState>) -> Json<Vec<SetlistSummary>> {
-    let db = match state.db.as_ref() {
-        Some(db) => db,
-        None => return Json(Vec::new()),
-    };
-    let db_guard = db.lock().await;
-    let list = db_guard.list_setlists().unwrap_or_default();
-    Json(list)
+async fn list_setlists(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<SetlistSummary>>, crate::api_error::ApiError> {
+    use crate::api_error::ApiError;
+    let db = state.db.as_ref().ok_or_else(ApiError::unavailable)?;
+    db.lock().await.list_setlists().map(Json).map_err(|_| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "setlist_read_failed",
+            "Não foi possível ler as setlists.",
+        )
+    })
 }
 
 async fn save_setlist(

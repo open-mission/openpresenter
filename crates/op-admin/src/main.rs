@@ -1,6 +1,7 @@
 //! Binário principal do servidor OpenPresenter (Rust + Axum).
 
 mod api_docs;
+mod api_error;
 pub mod backup;
 pub mod metrics;
 mod online_lyrics;
@@ -465,6 +466,39 @@ mod tests {
             })
             .unwrap();
         assert_eq!(rows, (1, "[".into()));
+    }
+
+    #[tokio::test]
+    async fn setlist_api_distinguishes_unavailable_empty_and_corrupt() {
+        async fn list(state: AppState) -> (StatusCode, serde_json::Value) {
+            let res = build_router(state)
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri("/api/setlists")
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        }
+        let (status, error) = list(mock_state()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error["code"], "database_unavailable");
+        let (state, _dir) = mock_state_with_db();
+        let conn = rusqlite::Connection::open(&state.session.db_path).unwrap();
+        conn.execute("UPDATE setlists SET items_json='private-data'", [])
+            .unwrap();
+        let (status, error) = list(state.clone()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error["code"], "setlist_read_failed");
+        assert!(error["request_id"].is_u64());
+        assert!(!error.to_string().contains("private-data"));
+        assert!(!error.to_string().contains(&state.session.db_path));
+        conn.execute("DELETE FROM setlists", []).unwrap();
+        assert_eq!(list(state).await, (StatusCode::OK, serde_json::json!([])));
     }
 
     #[tokio::test]

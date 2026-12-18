@@ -445,7 +445,19 @@ fn build_openapi_spec() -> Value {
           "get": {
             "tags": ["Setlists"],
             "summary": "Listar setlists de cultos",
-            "responses": { "200": { "description": "Lista de setlists." } }
+            "responses": {
+              "200": { "description": "Lista de setlists.", "content": { "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SetlistSummary" } }, "example": []
+              } } },
+              "500": { "description": "Falha na leitura.", "content": { "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" },
+                "example": { "code": "setlist_read_failed", "message": "Não foi possível ler as setlists.", "request_id": 1 }
+              } } },
+              "503": { "description": "Banco indisponível.", "content": { "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" },
+                "example": { "code": "database_unavailable", "message": "Banco de dados indisponível.", "request_id": 2 }
+              } } }
+            }
           }
         },
         "/api/bibles": {
@@ -517,6 +529,20 @@ fn build_openapi_spec() -> Value {
       },
       "components": {
         "schemas": {
+          "ApiError": {
+            "type": "object", "required": ["code", "message", "request_id"],
+            "properties": { "code": { "type": "string" }, "message": { "type": "string" }, "request_id": { "type": "integer" } }
+          },
+          "SetlistSummary": {
+            "type": "object", "required": ["id", "title", "is_active", "item_count", "updated_at"],
+            "properties": {
+              "id": { "type": "string" }, "title": { "type": "string" },
+              "description": { "type": "string", "nullable": true },
+              "wallpaper_path": { "type": "string", "nullable": true },
+              "wallpaper_mode": { "type": "string", "nullable": true },
+              "is_active": { "type": "boolean" }, "item_count": { "type": "integer" }, "updated_at": { "type": "string" }
+            }
+          },
           "TeamDepartment": {
             "type": "object",
             "required": ["id", "name", "color", "icon", "display_order", "created_at", "updated_at"],

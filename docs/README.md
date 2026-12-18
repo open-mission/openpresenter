@@ -2,7 +2,9 @@
 
 Índice de toda a documentação do projeto.
 
-## Evolução da arquitetura · proposta de dezembro de 2026
+## Evolução da arquitetura · dezembro de 2026
+
+- [Inventário de API HTTP e WebSocket](architecture/inventario-api.md)
 
 - [Diagnóstico de backend, dados, API e frontend](specs/2026-12-17-evolucao-arquitetura.md)
 - [Plano de execução por entregas pequenas](plans/2026-12-17-evolucao-arquitetura.md)
