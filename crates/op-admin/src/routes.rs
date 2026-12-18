@@ -1016,6 +1016,9 @@ async fn get_app_setting(
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<Json<SettingResponse>, (StatusCode, String)> {
+    if key == "remote_operator_pin" {
+        return Err((StatusCode::NOT_FOUND, "Configuração indisponível".into()));
+    }
     let val = if let Some(ref db) = state.db {
         let db_guard = db.lock().await;
         db_guard
@@ -1032,6 +1035,9 @@ async fn save_app_setting(
     Path(key): Path<String>,
     Json(payload): Json<SaveSettingRequest>,
 ) -> Result<Json<SettingResponse>, (StatusCode, String)> {
+    if key == "remote_operator_pin" {
+        return Err((StatusCode::NOT_FOUND, "Configuração indisponível".into()));
+    }
     if let Some(ref db) = state.db {
         let db_guard = db.lock().await;
         db_guard
@@ -4221,12 +4227,26 @@ async fn list_service_rosters(State(state): State<AppState>) -> Json<Vec<Service
 }
 
 async fn get_active_service_roster(
+    access: Option<axum::Extension<crate::access::Access>>,
     State(state): State<AppState>,
 ) -> Result<Json<ServiceRoster>, StatusCode> {
     let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let db_guard = db.lock().await;
     match db_guard.get_active_service_roster() {
-        Ok(Some(roster)) => Ok(Json(roster)),
+        Ok(Some(mut roster)) => {
+            if let Some(axum::Extension(access)) = access
+                && access.role != crate::access::Role::Admin
+            {
+                roster.notes = None;
+                roster
+                    .items
+                    .retain(|item| Some(item.member_id.as_str()) == access.member());
+                if roster.items.is_empty() {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+            }
+            Ok(Json(roster))
+        }
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
@@ -4423,6 +4443,7 @@ pub struct UpdateRosterItemStatusPayload {
 }
 
 async fn update_service_roster_item_status(
+    access: Option<axum::Extension<crate::access::Access>>,
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
     Json(payload): Json<UpdateRosterItemStatusPayload>,
@@ -4433,6 +4454,27 @@ async fn update_service_roster_item_status(
     ))?;
 
     let mut db_guard = db.lock().await;
+    if let Some(axum::Extension(access)) = access
+        && access.role != crate::access::Role::Admin
+    {
+        let own = db_guard
+            .get_active_service_roster()
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Falha ao ler escala".into(),
+                )
+            })?
+            .is_some_and(|roster| {
+                roster.id == id
+                    && roster.items.iter().any(|item| {
+                        item.id == item_id && Some(item.member_id.as_str()) == access.member()
+                    })
+            });
+        if !own {
+            return Err((StatusCode::FORBIDDEN, "Participação indisponível".into()));
+        }
+    }
     match db_guard.update_service_roster_item_status(&id, &item_id, &payload.status) {
         Ok(true) => {
             let _ = state.broadcast_tx.send(WsMessage::TeamUpdated {

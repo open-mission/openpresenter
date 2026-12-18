@@ -85,7 +85,7 @@ async fn switching_before_queued_edit_protects_successor() {
 #[tokio::test]
 async fn setlist_router_protects_last_and_selects_successor() {
     let (state, _dir) = mock_state_with_db();
-    let app = build_router(state.clone());
+    let app = local_router(state.clone());
     let request = |method: &str, path: &str| {
         app.clone().oneshot(
             axum::http::Request::builder()
@@ -128,7 +128,7 @@ async fn setlist_router_protects_last_and_selects_successor() {
 #[tokio::test]
 async fn setlist_api_distinguishes_unavailable_empty_and_corrupt() {
     async fn list(state: AppState) -> (StatusCode, serde_json::Value) {
-        let res = build_router(state)
+        let res = local_router(state)
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/api/setlists")

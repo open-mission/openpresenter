@@ -32,6 +32,7 @@ impl From<op_db::DbError> for SetlistError {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub sessions: Arc<tokio::sync::Mutex<crate::access::Sessions>>,
     audit: tokio::sync::mpsc::Sender<Audit>,
     pub session: SessionView,
     pub presentation: Arc<RwLock<PresentationState>>,
@@ -155,6 +156,7 @@ impl AppState {
             }
         });
         let app_state = Self {
+            sessions: Default::default(),
             audit,
             session,
             presentation: Arc::new(RwLock::new(initial_presentation)),

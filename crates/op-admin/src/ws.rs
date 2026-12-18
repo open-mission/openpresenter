@@ -5,7 +5,6 @@ use axum::{
         ConnectInfo, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::HeaderMap,
     response::IntoResponse,
     routing::get,
 };
@@ -13,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use op_core::WsMessage;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 
 use crate::state::AppState;
 
@@ -27,24 +26,12 @@ pub fn create_ws_router(state: AppState) -> Router {
 
 async fn ws_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    axum::Extension(access): axum::Extension<crate::access::Access>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let client_ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(|s| s.trim().to_string())
-        .or_else(|| {
-            headers
-                .get("x-real-ip")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_else(|| addr.ip().to_string());
-
-    ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip))
+    let client_ip = addr.ip().to_string();
+    ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip, access))
 }
 
 /// Assina durante a leitura do estado. Nenhuma trava permanece durante o envio.
@@ -78,22 +65,33 @@ async fn send_message(
     sender.send(Message::Text(json.into())).await.is_ok()
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
+async fn handle_socket(
+    socket: WebSocket,
+    state: AppState,
+    client_ip: String,
+    access: crate::access::Access,
+) {
     let (mut sender, mut receiver) = socket.split();
     let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
 
     let (reply_tx, mut replies) = tokio::sync::mpsc::channel(8);
     let outgoing = state.clone();
+    let recipient = access.clone();
     let mut send_task = tokio::spawn(async move {
+        let mut expiry = tokio::time::interval(std::time::Duration::from_secs(2));
         'sync: loop {
             let (mut events, initial) = subscribe_snapshot(&outgoing).await;
             for message in initial {
-                if !send_message(&mut sender, message).await {
+                if !recipient.valid(&outgoing).await {
+                    return;
+                }
+                if recipient.receives(&message) && !send_message(&mut sender, message).await {
                     return;
                 }
             }
             loop {
                 let message = tokio::select! {
+                    _=expiry.tick()=>{if !recipient.valid(&outgoing).await{return;}continue;},
                     reply=replies.recv()=>match reply { Some(message)=>message,None=>return },
                     event=events.recv()=>match event {
                         Ok(message)=>message,
@@ -101,7 +99,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         Err(tokio::sync::broadcast::error::RecvError::Closed)=>return,
                     }
                 };
-                if !send_message(&mut sender, message).await {
+                if !recipient.valid(&outgoing).await {
+                    return;
+                }
+                if recipient.receives(&message) && !send_message(&mut sender, message).await {
                     return;
                 }
             }
@@ -119,8 +120,11 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
     } {
         match result {
             Ok(Message::Text(text)) => {
-                debug!("Mensagem WebSocket recebida: {text}");
+                if !access.valid(&state).await {
+                    break;
+                }
                 match serde_json::from_str::<WsMessage>(&text) {
+                    Ok(ref msg) if !access.accepts(msg) => continue,
                     Ok(WsMessage::Identify {
                         client_type,
                         route,
@@ -266,7 +270,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        warn!("Falha ao deserializar WsMessage: {err} (conteúdo: {text})");
+                        warn!("Falha ao deserializar WsMessage: {err}");
                     }
                 }
             }

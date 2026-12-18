@@ -1,5 +1,6 @@
 //! Binário principal do servidor OpenPresenter (Rust + Axum).
 
+mod access;
 mod api_docs;
 mod api_error;
 pub mod backup;
@@ -28,7 +29,7 @@ use tao::{
     event::{Event, StartCause},
     event_loop::{ControlFlow, EventLoopBuilder},
 };
-use tower_http::cors::{Any, CorsLayer};
+
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 #[cfg(feature = "tray")]
@@ -107,17 +108,13 @@ fn resolve_server_port(db_opt: Option<&Arc<tokio::sync::Mutex<op_db::Database>>>
 }
 
 fn build_router(state: AppState) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
-
     Router::new()
         .merge(create_routes(state.clone()))
-        .merge(create_ws_router(state))
+        .merge(create_ws_router(state.clone()))
+        .merge(access::router(state.clone()))
         .fallback(static_fallback_handler)
         .layer(axum::middleware::from_fn(cors_header_middleware))
-        .layer(cors)
+        .layer(axum::middleware::from_fn_with_state(state, access::guard))
         .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
 }
@@ -409,7 +406,24 @@ mod tests {
     use axum::http::StatusCode;
     use tower::ServiceExt;
 
-    fn mock_state() -> AppState {
+    fn local_router(state: AppState) -> Router {
+        build_router(state).layer(axum::middleware::from_fn(
+            |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+                request
+                    .extensions_mut()
+                    .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                        [127, 0, 0, 1],
+                        18080,
+                    ))));
+                request
+                    .headers_mut()
+                    .insert("host", "localhost:18080".parse().unwrap());
+                next.run(request).await
+            },
+        ))
+    }
+
+    pub(super) fn mock_state() -> AppState {
         let dummy_view = session::SessionView {
             app_version: op_core::VERSION.into(),
             tagline: "Projeção".into(),
@@ -675,7 +689,7 @@ mod tests {
     #[tokio::test]
     async fn live_http_commands_apply_in_order_without_waiting_for_writes() {
         let (state, _dir) = mock_state_with_db();
-        let app = build_router(state.clone());
+        let app = local_router(state.clone());
         let db = state.db.as_ref().unwrap();
         let guard = db.lock().await;
         let mut events = state.broadcast_tx.subscribe();
@@ -2512,7 +2526,8 @@ mod tests {
         assert_eq!(member.name, "Lucas Santos");
         assert_eq!(member.role, "leader");
         assert!(member.can_control_remote);
-        assert_eq!(member.pin, Some("1234".into()));
+        assert!(!String::from_utf8_lossy(&member_bytes).contains("1234"));
+        assert!(member.has_pin);
         assert_eq!(member.department_ids.len(), 2);
 
         // 3. Cria escala via POST /api/teams/rosters
