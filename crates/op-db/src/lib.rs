@@ -17,6 +17,8 @@ use thiserror::Error;
 /// Erros da camada de banco de dados.
 #[derive(Debug, Error)]
 pub enum DbError {
+    #[error("não foi possível serializar os itens da setlist")]
+    SetlistEncoding(#[source] serde_json::Error),
     #[error("setlist não encontrada")]
     SetlistNotFound,
     #[error("não foi possível abrir o banco de dados")]
@@ -37,6 +39,12 @@ pub enum DbError {
     CorruptDatabase(String),
     #[error("erro de E/S no banco de dados: {0}")]
     Io(#[from] std::io::Error),
+}
+
+fn decode_setlist_items(json: &str) -> rusqlite::Result<Vec<MediaItem>> {
+    serde_json::from_str(json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(error))
+    })
 }
 
 fn parse_timestamp(value: String) -> Result<DateTime<Utc>, DbError> {
@@ -841,7 +849,7 @@ impl Database {
     pub fn save_setlist(&mut self, setlist: &Setlist) -> Result<(), DbError> {
         let tx = self.conn.transaction().map_err(DbError::Write)?;
 
-        let items_json = serde_json::to_string(&setlist.items).unwrap_or_else(|_| "[]".to_string());
+        let items_json = serde_json::to_string(&setlist.items).map_err(DbError::SetlistEncoding)?;
         let now_str = format_timestamp(Utc::now());
         let created_at = if setlist.created_at.is_empty() {
             now_str.clone()
@@ -915,7 +923,7 @@ impl Database {
                 let created_at: String = row.get(7)?;
                 let updated_at: String = row.get(8)?;
 
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
+                let items: Vec<MediaItem> = decode_setlist_items(&items_json)?;
 
                 Ok(Setlist {
                     id,
@@ -946,7 +954,7 @@ impl Database {
                 SELECT id, title, description, wallpaper_path, wallpaper_mode,
                        items_json, is_active, updated_at
                 FROM setlists
-                ORDER BY is_active DESC, updated_at DESC
+                ORDER BY is_active DESC, updated_at DESC, id ASC
                 "#,
             )
             .map_err(DbError::Read)?;
@@ -962,7 +970,7 @@ impl Database {
                 let is_active_int: i32 = row.get(6)?;
                 let updated_at: String = row.get(7)?;
 
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
+                let items: Vec<MediaItem> = decode_setlist_items(&items_json)?;
 
                 Ok(SetlistSummary {
                     id,
@@ -1036,7 +1044,7 @@ impl Database {
                 let created_at: String = row.get(7)?;
                 let updated_at: String = row.get(8)?;
 
-                let items: Vec<MediaItem> = serde_json::from_str(&items_json).unwrap_or_default();
+                let items: Vec<MediaItem> = decode_setlist_items(&items_json)?;
 
                 Ok(Setlist {
                     id,
@@ -3369,6 +3377,21 @@ mod tests {
         assert!(db.delete_song("song-123").unwrap());
         assert!(db.get_song("song-123").unwrap().is_none());
         assert!(db.search_songs("porque").unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_setlist_items_are_not_an_empty_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db")).unwrap();
+        db.conn.execute("INSERT INTO setlists(id,title,items_json,is_active,created_at,updated_at) VALUES ('a','A','[',1,'','')", []).unwrap();
+        assert!(db.get_setlist("a").is_err());
+        assert!(db.list_setlists().is_err());
+        assert!(db.get_active_setlist().is_err());
+        let raw: String = db
+            .conn
+            .query_row("SELECT items_json FROM setlists", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw, "[");
     }
 
     #[test]

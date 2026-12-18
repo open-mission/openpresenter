@@ -134,7 +134,7 @@ fn main() -> anyhow::Result<()> {
         OutputsConfig::default()
     };
 
-    let state = AppState::new(session.view, outputs, session.db);
+    let state = AppState::new(session.view, outputs, session.db)?;
     let db_ref = state.db.clone();
     let port = resolve_server_port(db_ref.as_ref());
     #[cfg(feature = "tray")]
@@ -420,7 +420,47 @@ mod tests {
             is_first_run: true,
         };
 
-        AppState::new(dummy_view, OutputsConfig::default(), None)
+        AppState::new(dummy_view, OutputsConfig::default(), None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn startup_preserves_existing_setlists_and_rejects_broken_items() {
+        let mut view = mock_state().session.clone();
+        view.is_first_run = false;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let db = op_db::Database::open(&path).unwrap();
+        let state = AppState::new(view.clone(), OutputsConfig::default(), Some(db)).unwrap();
+        assert!(state.media_items.read().await.is_empty());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("UPDATE setlists SET id='old',is_active=0", [])
+            .unwrap();
+        let open = || {
+            AppState::new(
+                view.clone(),
+                OutputsConfig::default(),
+                Some(op_db::Database::open(&path).unwrap()),
+            )
+        };
+        assert_eq!(
+            open()
+                .unwrap()
+                .presentation
+                .read()
+                .await
+                .active_setlist_id
+                .as_deref(),
+            Some("old")
+        );
+        conn.execute("UPDATE setlists SET items_json='['", [])
+            .unwrap();
+        assert!(open().is_err());
+        let rows: (i64, String) = conn
+            .query_row("SELECT COUNT(*),items_json FROM setlists", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(rows, (1, "[".into()));
     }
 
     #[tokio::test]
@@ -652,7 +692,7 @@ mod tests {
         };
 
         (
-            AppState::new(dummy_view, OutputsConfig::default(), Some(db)),
+            AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap(),
             dir,
         )
     }
@@ -1630,7 +1670,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         // GET /api/bibles (inicialmente vazio)
@@ -1795,7 +1835,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let test_bible_path = dir.path().join("Large_Bible.sqlite");
@@ -1932,7 +1972,7 @@ mod tests {
             is_first_run: true,
         };
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), None);
+        let state = AppState::new(dummy_view, OutputsConfig::default(), None).unwrap();
         let app = create_routes(state.clone());
 
         // 1. GET /api/updater/status inicial deve ser Idle
@@ -2013,7 +2053,7 @@ mod tests {
             is_first_run: true,
         };
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), None);
+        let state = AppState::new(dummy_view, OutputsConfig::default(), None).unwrap();
         let app = create_routes(state.clone());
 
         // Inicialmente vazio
@@ -2857,7 +2897,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let json = serde_json::json!([
@@ -3012,7 +3052,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let b64 = encode_base64_test(b"{ isso nao e um json valido");
@@ -3074,7 +3114,7 @@ mod tests {
             std::env::set_var("OPENPRESENTER_DATA_DIR", dir.path());
         }
 
-        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db));
+        let state = AppState::new(dummy_view, OutputsConfig::default(), Some(db)).unwrap();
         let app = create_routes(state);
 
         let import_payload = serde_json::to_string(&serde_json::json!({
@@ -3327,7 +3367,7 @@ mod tests {
             last_run_at: "agora".into(),
             is_first_run: true,
         };
-        let app = create_routes(AppState::new(view, OutputsConfig::default(), Some(db)));
+        let app = create_routes(AppState::new(view, OutputsConfig::default(), Some(db)).unwrap());
 
         // Base legada: dois itens gravados via a rota genérica de settings.
         let base = vec![custom_item_json("a", "A"), custom_item_json("b", "B")];

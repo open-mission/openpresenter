@@ -39,7 +39,7 @@ impl AppState {
         session: SessionView,
         outputs: OutputsConfig,
         mut db: Option<op_db::Database>,
-    ) -> Self {
+    ) -> Result<Self, op_db::DbError> {
         let (broadcast_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let sample_media = create_sample_media();
 
@@ -49,7 +49,7 @@ impl AppState {
             description: Some("Repertório e programação principal do culto".into()),
             wallpaper_path: Some("/api/media/files/wallpapers/dark-ambient.svg".into()),
             wallpaper_mode: Some("cover".into()),
-            items: sample_media.clone(),
+            items: sample_media,
             is_active: true,
             created_at: "".into(),
             updated_at: "".into(),
@@ -68,7 +68,23 @@ impl AppState {
             }
         }
 
-        let mut initial_presentation = PresentationState {
+        // Dados inválidos interrompem a abertura antes de qualquer gravação de exemplo.
+        if let Some(db) = db.as_mut() {
+            if let Some(active) = db.get_active_setlist()? {
+                initial_setlist = active;
+            } else if let Some(first) = db.list_setlists()?.first() {
+                db.set_active_setlist(&first.id)?;
+                initial_setlist = db
+                    .get_active_setlist()?
+                    .ok_or(op_db::DbError::SetlistNotFound)?;
+            } else {
+                if !session.is_first_run {
+                    initial_setlist.items.clear();
+                }
+                db.save_setlist(&initial_setlist)?;
+            }
+        }
+        let initial_presentation = PresentationState {
             active_setlist_id: Some(initial_setlist.id.clone()),
             wallpaper_path: initial_setlist.wallpaper_path.clone(),
             wallpaper_mode: initial_setlist.wallpaper_mode.clone(),
@@ -79,22 +95,7 @@ impl AppState {
             ..Default::default()
         };
 
-        let mut initial_items = sample_media;
-
-        // Se houver banco de dados, recupera a setlist ativa ou persiste a inicial
-        if let Some(ref mut db_conn) = db {
-            if let Ok(Some(active)) = db_conn.get_active_setlist() {
-                initial_presentation.active_setlist_id = Some(active.id.clone());
-                initial_presentation.wallpaper_path = active.wallpaper_path.clone();
-                initial_presentation.wallpaper_mode = active.wallpaper_mode.clone();
-                initial_presentation.setlist_wallpaper_path = active.wallpaper_path.clone();
-                initial_presentation.setlist_wallpaper_mode = active.wallpaper_mode.clone();
-                initial_items = active.items.clone();
-                initial_setlist = active;
-            } else {
-                let _ = db_conn.save_setlist(&initial_setlist);
-            }
-        }
+        let initial_items = initial_setlist.items.clone();
 
         let updater = Arc::new(RwLock::new(crate::updater::UpdaterState::default()));
 
@@ -176,7 +177,7 @@ impl AppState {
             }
         });
 
-        app_state
+        Ok(app_state)
     }
 
     /// Resolve o diretório raiz de mídias a partir da sessão ativa ou do sistema padrão.
