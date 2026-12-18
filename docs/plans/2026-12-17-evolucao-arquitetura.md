@@ -1,6 +1,15 @@
 # Plano de evolução por entregas pequenas
 
-[Diagnóstico e critérios de aceite](../specs/2026-12-17-evolucao-arquitetura.md) · Proposta de 17/12/2026 · Nenhum pacote iniciado.
+[Diagnóstico e critérios de aceite](../specs/2026-12-17-evolucao-arquitetura.md) · Proposta de 17/12/2026 · Execução em andamento.
+
+## Estado da implementação
+
+- F1–F3 e S1–S4 têm código, inventário e testes locais. A execução do workflow em um runner do GitHub e a validação de uma instalação Docker real ainda estão pendentes. Consulte o [ADR 0016](../decisions/0016-controle-local-e-remoto.md).
+- D1–D4, A1–A2 e C1–C2 cobrem a programação ativa, erros de leitura, ativação e exclusão. Edições integrais simultâneas ainda podem sobrescrever dados sem uma revisão por cliente.
+- L1–L4 e Q1 incluem envio único, recuperação do socket, auditoria comum e busca com filtro antes do limite. Veja o [ADR 0017](../decisions/0017-setlists-e-projecao.md) e as [medições locais](performance-ao-vivo.md).
+- M1 começou por setlists. A separação de outros domínios permanece pendente. M2 ainda precisa medir tamanho da sincronização, custo da listagem e espera pelo banco com acervos reais. M3 compara registros literais de rotas, inventário e métodos publicados no OpenAPI. Faltam 70 operações no OpenAPI e validação dos exemplos dos demais domínios.
+
+A sequência abaixo registra o plano original.
 
 ## Como coordenar
 

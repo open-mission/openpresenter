@@ -452,6 +452,8 @@
 - [ADR 0013 — Integração com Google Cast: Web Receiver via WebSocket vs. Transmissão de Vídeo HLS](decisions/0013-integracao-google-cast-web-receiver-vs-hls.md)
 - [ADR 0014 — Exportação e Importação de Dados: Pacote ZIP com SQLite Online Backup API](decisions/0014-exportar-e-importar-dados-backup-zip.md)
 - [ADR 0015 — Suporte a Docker e Servidor Headless sem System Tray](decisions/0015-suporte-docker-e-servidor-headless-sem-system-tray.md)
+- [ADR 0016 — Mesa local, dispositivos pareados e saídas de leitura](decisions/0016-controle-local-e-remoto.md)
+- [ADR 0017 — Confirmação de setlists e entrega dos comandos ao vivo](decisions/0017-setlists-e-projecao.md)
 
 ## Marca e design
 

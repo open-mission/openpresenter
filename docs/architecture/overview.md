@@ -8,7 +8,7 @@ Esta página descreve a arquitetura vigente do OpenPresenter Minimal. Ela deve s
 .
 ├── crates/
 │   ├── op-core/    # domínio puro: constantes, modelos de mídia, slides, Setlist, SetlistSummary, Song, SongSection, SongSummary, MediaFolder, TimerState, AppMeta, SessionInfo, Theme, saídas e mensagens WsMessage
-│   ├── op-db/      # SQLite, PRAGMAs, migrações numeradas (v1 a v6 app_settings) e persistência da sessão, saídas, catálogo, setlists, pastas mapeadas e configurações
+│   ├── op-db/      # SQLite, PRAGMAs, migrações numeradas (v1 a v16) e persistência da sessão, saídas, catálogo, setlists, pastas mapeadas e configurações
 │   └── op-admin/   # binário open-presenter: servidor HTTP (Axum), armazenamento e streaming de mídias, busca online de letras (Holyrics, Vagalume), WebSocket, loop de timer global, estado global e estáticos
 ├── frontend/       # aplicação cliente em Svelte 5 + TypeScript + Vite + Tailwind CSS + shadcn-svelte
 │   ├── src/
@@ -56,6 +56,9 @@ crates/op-admin/src/
 ├── main.rs         # ponto de entrada, event loop nativo opcional e inicialização Tokio em background
 ├── process.rs      # gerenciamento de ciclo de vida do processo e reinicialização desacoplada de GUI
 ├── tray.rs         # System Tray nativo (tray-icon + muda) opcional (feature `tray`) e diálogos de porta
+├── access.rs       # sessões, pareamento e permissões de HTTP e WebSocket
+├── live.rs         # comandos auditáveis comuns aos dois transportes
+├── routes/setlists.rs # handlers de programação, com contratos em tests/setlists.rs
 ├── routes.rs       # rotas REST para status, setlist, catálogo FTS5, bíblias e busca online
 ├── online_lyrics.rs# clientes para busca e download de letras em Holyrics e Vagalume
 ├── state.rs        # AppState global thread-safe e acervo inicial de demonstração
@@ -93,7 +96,7 @@ crates/op-admin/src/
 - Schema v1: tabela singleton `app_meta` (`id = 1`) com `app_version`, `first_run_at`, `last_run_at`, `theme`, `locale` e `updated_at`.
 - Schema v2: tabela `output_config`, com uma linha por saída (`public` ou `stage`), `enabled`, `monitor_key`, `monitor_name`, `mode` e `updated_at`.
 - Schema v3: tabelas `songs`, `song_sections`, `song_lyrics` e virtual table `songs_fts` usando SQLite FTS5 (`unicode61 remove_diacritics 2`) para busca full-text instantânea por título e letra com snippets.
-- Schema v4: tabelas `setlists` e `setlist_items` para suporte a múltiplas listas de louvor, papel de parede e metadados.
+- Schema v4: tabela `setlists` com itens ordenados em `items_json` para suporte a múltiplas listas de louvor, papel de parede e metadados.
 - Schema v5: tabela `media_folders` para mapeamento externo de diretórios do computador (zero-copy).
 - Schema v6: tabela `app_settings` para armazenamento de pares chave/valor de configurações de telas (`public_display`, `stage_display`) e marca da congregação (`church_brand`).
 - Schema v7: tabela `bibles` para catálogo das versões da Bíblia importadas (`id`, `name`, `abbreviation`, `filename`, `is_default`, `created_at`, `updated_at`). Arquivos `.sqlite` individuais são armazenados em `<data_dir>/bibles/`.
@@ -103,8 +106,17 @@ crates/op-admin/src/
 - Schema v11: coluna `role` em `team_members` para cargos da equipe (Líder, Vice-Líder, Membro).
 - Schema v12: colunas de login local por PIN e permissão de controle remoto em `team_members`.
 - Schema v13: coluna `audio_url` em `songs` para vinculação de playback.
-- As migrações são estritamente aditivas e numeradas.
+- Schema v14 — normalização da seleção e índice único parcial para a setlist ativa.
+- Schema v15 — índice de título de músicas com ordenação NOCASE.
+- Schema v16 — verificadores de PIN com PBKDF2-HMAC-SHA256 via `ring` em op-db. Cada PIN recebe salt aleatório e 600 mil iterações. Remove a coluna de PIN em texto e a configuração global legada.
+- Migrações aplicadas permanecem imutáveis. A restauração de uma cópia antiga também executa as migrações pendentes.
 - Datas em RFC 3339 UTC com milissegundos.
+
+## Acesso e publicação de estado
+
+O [ADR 0016](../decisions/0016-controle-local-e-remoto.md) define a mesa local e as sessões em memória. O roteador compartilhado com os testes valida a origem, o endereço do cliente e as permissões. O socket revalida a sessão durante o uso e filtra eventos por papel. Saídas abrem `/ws?output=1` com permissão de leitura até na mesa local. O estado inicial inclui os itens da programação.
+
+O frontend centraliza requisições e operações de setlist em `lib/api/http.ts` e `lib/api/setlists.ts`. O módulo `op-db/src/setlists.rs` persiste a programação. A mesa publica a seleção confirmada antes de liberar o acesso ao banco. O [ADR 0017](../decisions/0017-setlists-e-projecao.md) descreve essa ordem e a escolha de transporte para comandos ao vivo.
 
 ## Protocolo WebSocket
 
@@ -148,4 +160,4 @@ O OpenPresenter suporta exportação e restauração integral de dados para tran
 
 ## Auditoria ao vivo
 
-O servidor aplica os comandos WebSocket em memória e encaminha seus registros a uma fila FIFO limitada a 256 itens. Um consumidor usa o pool bloqueante do Tokio e publica o registro após a gravação. A saturação aplica contrapressão ao produtor. A saída normal aguarda os registros anteriores ao pedido de encerramento.
+O servidor aplica os comandos HTTP e WebSocket de projeção em memória e encaminha seus registros a uma fila FIFO limitada a 256 itens. Um consumidor usa o pool bloqueante do Tokio e publica o registro após a gravação. A saturação aplica contrapressão ao produtor. A saída normal aguarda os registros anteriores ao pedido de encerramento.

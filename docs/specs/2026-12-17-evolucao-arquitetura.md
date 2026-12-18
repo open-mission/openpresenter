@@ -1,5 +1,7 @@
 # Evolução da arquitetura do OpenPresenter
 
+Diagnóstico histórico anterior à implementação. Consulte o plano para o andamento e os ADRs 0016 e 0017 para as decisões aceitas.
+
 Proposta para revisão em 17/12/2026 sobre `2b6d06c` (0.6.4 com a fila de auditoria posterior à release). [Plano de execução](../plans/2026-12-17-evolucao-arquitetura.md).
 
 ## Objetivo e limites

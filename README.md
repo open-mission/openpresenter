@@ -136,6 +136,16 @@ O OpenPresenter iniciará imediatamente e exibirá as URLs de acesso no terminal
 - **Controle Remoto (Mobile):** [http://localhost:18080/remote](http://localhost:18080/remote)
 - **API Status:** [http://localhost:18080/api/status](http://localhost:18080/api/status)
 
+### Como autorizar um controle remoto
+
+1. Abra a mesa no computador do servidor em [localhost](http://localhost:18080). A conexão direta local dá acesso administrativo. Proteja o acesso a esse computador.
+2. No painel de compartilhamento, escolha **Controle Remoto Mobile** e **Gerar código**. No celular abra o link de controle da mesa e informe os seis dígitos. O código vale por cinco minutos e só funciona uma vez.
+3. Repita para cada controle, inclusive os autorizados antes da atualização. A sessão dura até 12 horas. **Revogar acessos** encerra as sessões remotas e cancela o código pendente. Reiniciar o servidor também encerra as sessões.
+
+O PIN de membro serve para acessar a própria escala. Perfis sem PIN continuam selecionáveis. O PIN global antigo deixa de funcionar. Antes da atualização guarde um backup protegido, pois cópias antigas podem conter PINs em texto.
+
+As saídas `/public`, `/stage` e `/lower-third` continuam acessíveis por link sem login. Quem alcança o servidor pela rede pode ler a programação e acessar mídias compartilhadas. Mapeie apenas pastas destinadas à projeção. O servidor não ativa TLS automaticamente. Restrinja HTTP a uma rede de confiança e use HTTPS para transportar credenciais fora dela. Em um proxy, preserve o Host original e informe o encaminhamento. Nunca encaminhe a rede como se fosse a mesa local.
+
 ### Modo de Desenvolvimento (com Hot Reload)
 
 Em um terminal:
@@ -149,13 +159,15 @@ cd frontend
 bun run dev
 ```
 
-O Vite servirá o frontend na porta 5173 com proxy automático para a API e WebSocket do Rust na porta 18080.
+O Vite atende apenas em `127.0.0.1:5173` com proxy automático para a API e WebSocket do Rust na porta 18080.
 
 ---
 
 ## Executando via Docker e Servidores
 
 O OpenPresenter oferece suporte nativo para implantação em servidores Linux, mini-PCs dedicados ou VPS através de contêineres Docker, sem qualquer dependência gráfica de System Tray, X11 ou Wayland:
+
+Quando a conexão chegar pela ponte do Docker, defina `OPENPRESENTER_ADMIN_KEY` no ambiente antes de iniciar o contêiner. Use uma chave aleatória de pelo menos 32 caracteres e mantenha-a fora do repositório. Abra a mesa via `localhost:18080` no host e informe a chave. Em servidor sem interface gráfica, use um túnel local até essa porta. Para trocar a chave, recrie o contêiner com o novo valor.
 
 ### 1. Com Docker Compose (Recomendado)
 
@@ -175,6 +187,7 @@ docker build -t openpresenter:latest .
 docker run -d \
   --name open-presenter \
   --restart unless-stopped \
+  -e OPENPRESENTER_ADMIN_KEY \
   -p 18080:18080 \
   -v openpresenter_data:/data \
   openpresenter:latest
@@ -184,6 +197,7 @@ docker run -d \
 
 | Variável | Padrão | Descrição |
 |---|---|---|
+| `OPENPRESENTER_ADMIN_KEY` | Ausente | Habilita o login administrativo via endereço local quando o contêiner não recebe a conexão por loopback. |
 | `PORT` | `18080` | Porta TCP do servidor HTTP e WebSocket |
 | `HOST` | `0.0.0.0` | Endereço de rede para escuta de conexões |
 | `OPENPRESENTER_DATA_DIR` | `/data` | Diretório de persistência do banco SQLite e mídias |
