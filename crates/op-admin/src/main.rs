@@ -104,6 +104,22 @@ fn resolve_server_port(db_opt: Option<&Arc<tokio::sync::Mutex<op_db::Database>>>
         .unwrap_or(18080)
 }
 
+fn build_router(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
+    Router::new()
+        .merge(create_routes(state.clone()))
+        .merge(create_ws_router(state))
+        .fallback(static_fallback_handler)
+        .layer(axum::middleware::from_fn(cors_header_middleware))
+        .layer(cors)
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
+        .layer(TraceLayer::new_for_http())
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     setup_macos_app_icon();
@@ -149,19 +165,7 @@ fn main() -> anyhow::Result<()> {
 
     let server_rt = rt.clone();
     server_rt.spawn(async move {
-        let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any);
-
-        let app = Router::new()
-            .merge(create_routes(state_for_server.clone()))
-            .merge(create_ws_router(state_for_server.clone()))
-            .fallback(static_fallback_handler)
-            .layer(axum::middleware::from_fn(cors_header_middleware))
-            .layer(cors)
-            .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-            .layer(TraceLayer::new_for_http());
+        let app = build_router(state_for_server);
 
         let host_ip: std::net::IpAddr = std::env::var("HOST")
             .ok()
@@ -466,7 +470,7 @@ mod tests {
     #[tokio::test]
     async fn status_endpoint_returns_json() {
         let state = mock_state();
-        let app = create_routes(state);
+        let app = build_router(state);
 
         let response = app
             .oneshot(
@@ -550,9 +554,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn production_router_upgrades_websocket() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = build_router(mock_state());
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{addr}/ws"))
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    }
+
+    #[tokio::test]
     async fn fallback_serves_spa_routes() {
-        let uri: axum::http::Uri = "/public".parse().unwrap();
-        let resp = static_fallback_handler(uri).await;
+        let resp = build_router(mock_state())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/public")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()
