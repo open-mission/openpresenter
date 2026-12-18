@@ -123,7 +123,7 @@ pub async fn swagger_handler() -> Html<String> {
     .to_string())
 }
 
-/// Retorna a especificação OpenAPI 3.0.3 completa do OpenPresenter.
+/// Retorna a especificação OpenAPI 3.0.3 do OpenPresenter.
 pub async fn get_openapi_spec() -> impl IntoResponse {
     let spec = build_openapi_spec();
     Json(spec)
@@ -184,7 +184,7 @@ fn build_openapi_spec() -> Value {
               "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertTeamDepartment" } } }
             },
             "responses": {
-              "200": { "description": "Departamento criado com sucesso.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamDepartment" } } } }
+              "201": { "description": "Departamento criado com sucesso.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamDepartment" } } } }
             }
           }
         },
@@ -233,7 +233,7 @@ fn build_openapi_spec() -> Value {
             "summary": "Cadastrar novo voluntário",
             "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertTeamMember" } } } },
             "responses": {
-              "200": { "description": "Voluntário cadastrado.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamMember" } } } }
+              "201": { "description": "Voluntário cadastrado.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamMember" } } } }
             }
           }
         },
@@ -279,7 +279,7 @@ fn build_openapi_spec() -> Value {
             "summary": "Criar nova escala de culto",
             "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertServiceRoster" } } } },
             "responses": {
-              "200": { "description": "Escala criada.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceRoster" } } } }
+              "201": { "description": "Escala criada.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceRoster" } } } }
             }
           }
         },
@@ -339,7 +339,7 @@ fn build_openapi_spec() -> Value {
             "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
             "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertServiceRosterItem" } } } },
             "responses": {
-              "200": { "description": "Voluntário alocado com sucesso.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceRosterItem" } } } }
+              "201": { "description": "Voluntário alocado com sucesso.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceRosterItem" } } } }
             }
           }
         },
@@ -438,7 +438,7 @@ fn build_openapi_spec() -> Value {
           "post": {
             "tags": ["Songs"],
             "summary": "Salvar nova música no catálogo",
-            "responses": { "200": { "description": "Música salva." } }
+            "responses": { "201": { "description": "Música salva." } }
           }
         },
         "/api/bibles": {
@@ -689,6 +689,78 @@ fn build_openapi_spec() -> Value {
     });
     let paths = spec["paths"].as_object_mut().expect("paths é um objeto");
     paths.extend(setlist_paths());
+    for (name, method, summary, fields, status) in [
+        ("session", "get", "Consultar sessão atual", &[][..], "200"),
+        (
+            "members",
+            "get",
+            "Listar perfis públicos de voluntários",
+            &[],
+            "200",
+        ),
+        (
+            "departments",
+            "get",
+            "Listar departamentos para identificação",
+            &[],
+            "200",
+        ),
+        (
+            "member",
+            "post",
+            "Entrar na própria escala",
+            &["id", "pin"],
+            "200",
+        ),
+        (
+            "code",
+            "post",
+            "Gerar código de uso único na mesa",
+            &[],
+            "200",
+        ),
+        (
+            "pair",
+            "post",
+            "Parear um controle com código válido por cinco minutos",
+            &["code"],
+            "200",
+        ),
+        (
+            "revoke",
+            "post",
+            "Revogar controles e sessões de voluntários",
+            &[],
+            "204",
+        ),
+        ("logout", "post", "Encerrar sessão do aparelho", &[], "204"),
+        (
+            "local",
+            "post",
+            "Autorizar mesa de contêiner no host local",
+            &["key"],
+            "200",
+        ),
+    ] {
+        let mut operation = json!({"summary":summary,"tags":["Acesso"],"responses":{
+            (status):{"description":"Operação concluída."},
+            "403":{"description":"Acesso negado."}
+        }});
+        if !fields.is_empty() {
+            let properties: serde_json::Map<_, _> = fields
+                .iter()
+                .map(|field| (field.to_string(), json!({"type":"string","writeOnly":true})))
+                .collect();
+            operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+                "type":"object","properties":properties,"required":fields
+            }}}});
+            operation["responses"]["401"] =
+                json!({"description":"Credencial inválida ou expirada."});
+            operation["responses"]["429"] =
+                json!({"description":"Limite temporário de tentativas."});
+        }
+        paths.insert(format!("/api/auth/{name}"), json!({(method):operation}));
+    }
     spec
 }
 
@@ -740,4 +812,54 @@ fn setlist_paths() -> serde_json::Map<String, Value> {
         unreachable!()
     };
     paths
+}
+
+#[test]
+fn inventory_matches_router_and_published_operations() {
+    use std::collections::BTreeSet;
+    let mut inventory = BTreeSet::new();
+    let mut published = BTreeSet::new();
+    for row in include_str!("../../../docs/architecture/inventario-api.md").lines() {
+        let fields: Vec<_> = row.split('|').map(|s| s.trim().trim_matches('`')).collect();
+        if fields.get(2).is_some_and(|s| s.starts_with("/api/")) {
+            let operation = (fields[1].to_lowercase(), fields[2].to_owned());
+            assert!(inventory.insert(operation.clone()), "Duplicada: {row}");
+            if fields[fields.len() - 2].starts_with("Sim") {
+                published.insert(operation);
+            }
+        }
+    }
+    // Axum não enumera os métodos em runtime. Conferir os registros literais dos dois roteadores.
+    let mut registered = BTreeSet::new();
+    for source in [include_str!("routes.rs"), include_str!("access.rs")] {
+        for route in source.split(".route(").skip(1) {
+            let Some(path) = route.split('"').nth(1).filter(|p| p.starts_with("/api/")) else {
+                continue;
+            };
+            let handlers = route
+                .split(".layer(")
+                .next()
+                .unwrap()
+                .split(".with_state(")
+                .next()
+                .unwrap();
+            for method in ["get", "put", "patch", "post", "delete", "head", "options"] {
+                if handlers.contains(&format!("{method}(")) {
+                    registered.insert((method.to_owned(), path.to_owned()));
+                }
+            }
+        }
+    }
+    let differences: Vec<_> = registered.symmetric_difference(&inventory).collect();
+    assert!(differences.is_empty(), "Rotas divergentes: {differences:?}");
+    let spec = build_openapi_spec();
+    let mut documented = BTreeSet::new();
+    for (path, operations) in spec["paths"].as_object().unwrap() {
+        for method in operations.as_object().unwrap().keys() {
+            if method != "parameters" {
+                documented.insert((method.clone(), path.clone()));
+            }
+        }
+    }
+    assert_eq!(published, documented);
 }
