@@ -2146,6 +2146,7 @@ version = "0.6.4"
 dependencies = [
  "chrono",
  "op-core",
+ "ring",
  "rusqlite",
  "rusqlite_migration",
  "serde_json",

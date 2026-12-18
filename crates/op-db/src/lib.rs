@@ -1,3 +1,4 @@
+mod credentials;
 mod setlists;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,6 +18,8 @@ use thiserror::Error;
 /// Erros da camada de banco de dados.
 #[derive(Debug, Error)]
 pub enum DbError {
+    #[error("Não foi possível proteger o PIN. Use de 4 a 8 dígitos.")]
+    Credential,
     #[error("não é possível excluir a última setlist")]
     LastSetlist,
     #[error("não foi possível serializar os itens da setlist")]
@@ -62,7 +65,7 @@ pub struct Database {
 
 impl Database {
     /// Número total de migrações registradas.
-    pub const MIGRATIONS_COUNT: u32 = 15;
+    pub const MIGRATIONS_COUNT: u32 = 16;
 
     /// Lista de migrações gerenciadas do banco de dados.
     pub fn migrations() -> Migrations<'static> {
@@ -84,6 +87,10 @@ impl Database {
             M::up(include_str!("../migrations/0013_song_audio_url.sql")),
             M::up(include_str!("../migrations/0014_single_active_setlist.sql")),
             M::up(include_str!("../migrations/0015_song_title_order.sql")),
+            M::up_with_hook(
+                include_str!("../migrations/0016_member_credentials.sql"),
+                credentials::migrate,
+            ),
         ])
     }
 
@@ -1310,10 +1317,10 @@ impl Database {
     /// Lista os membros cadastrados na equipe de mídia.
     pub fn list_team_members(&self, include_inactive: bool) -> Result<Vec<TeamMember>, DbError> {
         let sql = if include_inactive {
-            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
              FROM team_members ORDER BY name ASC"
         } else {
-            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+            "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
              FROM team_members WHERE is_active = 1 ORDER BY name ASC"
         };
 
@@ -1329,7 +1336,7 @@ impl Database {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)? == 1,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, bool>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, i64>(10)? == 1,
                     row.get::<_, String>(11)?,
@@ -1349,7 +1356,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 created_at,
@@ -1378,7 +1385,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 department_ids,
@@ -1395,7 +1402,7 @@ impl Database {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at
+                "SELECT id, name, phone, email, avatar_url, color, role, can_control_remote, EXISTS(SELECT 1 FROM member_credentials WHERE member_id=team_members.id), notes, is_active, created_at, updated_at
                  FROM team_members WHERE id = ?1",
             )
             .map_err(DbError::Read)?;
@@ -1411,7 +1418,7 @@ impl Database {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)? == 1,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, bool>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, i64>(10)? == 1,
                     row.get::<_, String>(11)?,
@@ -1430,7 +1437,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 created_at,
@@ -1459,7 +1466,7 @@ impl Database {
                 color,
                 role,
                 can_control_remote,
-                pin,
+                has_pin,
                 notes,
                 is_active,
                 department_ids,
@@ -1489,8 +1496,8 @@ impl Database {
 
         tx.execute(
             r#"
-            INSERT INTO team_members (id, name, phone, email, avatar_url, color, role, can_control_remote, pin, notes, is_active, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+            INSERT INTO team_members (id, name, phone, email, avatar_url, color, role, can_control_remote, notes, is_active, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 phone = excluded.phone,
@@ -1499,14 +1506,22 @@ impl Database {
                 color = excluded.color,
                 role = excluded.role,
                 can_control_remote = excluded.can_control_remote,
-                pin = excluded.pin,
                 notes = excluded.notes,
                 is_active = excluded.is_active,
                 updated_at = excluded.updated_at
             "#,
-            rusqlite::params![member_id, data.name, data.phone, data.email, data.avatar_url, color, role, can_control_remote, data.pin, data.notes, is_active, now_str],
+            rusqlite::params![member_id, data.name, data.phone, data.email, data.avatar_url, color, role, can_control_remote, data.notes, is_active, now_str],
         )
         .map_err(DbError::Write)?;
+
+        if let Some(pin) = data.pin.as_deref() {
+            if !pin.is_empty()
+                && (!(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(DbError::Credential);
+            }
+            credentials::store(&tx, &member_id, pin)?;
+        }
 
         tx.execute(
             "DELETE FROM team_member_departments WHERE member_id = ?1",
@@ -3114,7 +3129,7 @@ mod tests {
             let path = dir.path().join(format!("old-{active}.db"));
             let old = Database::open(&path).unwrap();
             old.conn
-                .execute_batch("DROP INDEX idx_songs_title_nocase; DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
+                .execute_batch("DROP TABLE member_credentials; ALTER TABLE team_members ADD COLUMN pin TEXT; DROP INDEX idx_songs_title_nocase; DROP INDEX idx_single_active_setlist; PRAGMA user_version=13;")
                 .unwrap();
             for id in ["b", "a", "c"] {
                 old.conn.execute("INSERT INTO setlists(id,title,is_active,created_at,updated_at) VALUES (?1,?1,?2,'',?3)",rusqlite::params![id,active,if id=="c"{"1"}else{"2"}]).unwrap();
@@ -3335,7 +3350,8 @@ mod tests {
         assert_eq!(member.name, "Claudio Silva");
         assert_eq!(member.role, "leader");
         assert!(member.can_control_remote);
-        assert_eq!(member.pin, Some("1234".into()));
+        assert!(member.has_pin);
+        assert!(db.verify_member_pin(&member.id, "1234").unwrap());
         assert_eq!(member.department_ids.len(), 2);
 
         let members = db.list_team_members(false).unwrap();

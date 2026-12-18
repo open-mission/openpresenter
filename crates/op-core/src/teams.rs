@@ -54,9 +54,9 @@ pub struct TeamMember {
     /// Permissão para controlar apresentação remota de mídia.
     #[serde(default = "default_false")]
     pub can_control_remote: bool,
-    /// PIN numérico opcional para autenticação local (ex.: "1234").
+    /// Indica se o perfil exige PIN, sem expor a credencial.
     #[serde(default)]
-    pub pin: Option<String>,
+    pub has_pin: bool,
     #[serde(default)]
     pub notes: Option<String>,
     pub is_active: bool,
@@ -210,7 +210,7 @@ mod tests {
             color: "#10b981".into(),
             role: "leader".into(),
             can_control_remote: true,
-            pin: Some("1234".into()),
+            has_pin: true,
             notes: Some("Disponível aos domingos".into()),
             is_active: true,
             department_ids: vec!["projecao".into(), "stories".into()],
@@ -235,7 +235,7 @@ mod tests {
         let legacy_member: TeamMember = serde_json::from_str(json_legacy).unwrap();
         assert_eq!(legacy_member.role, "member");
         assert!(!legacy_member.can_control_remote);
-        assert_eq!(legacy_member.pin, None);
+        assert!(!legacy_member.has_pin);
         assert_eq!(legacy_member.department_ids, vec!["fotografia"]);
 
         let roster_item = ServiceRosterItem {
