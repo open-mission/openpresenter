@@ -10,9 +10,9 @@
 
 ## Doing
 
-- [ ] Release 0.6.6 em revisão. Publicar a tag após a integração do PR.
-
 ## Done (com o commit e data e hora de conclusão)
+
+- [x] Release 0.6.6 publicada e verificada no GitHub e no Docker Hub (94f3cf7, 17/12/2026 às 23h22 de Brasília).
 
 - [x] Lançamento da versão 0.6.4: preparação de release com bumping unificado para `0.6.4` (`Cargo.toml`, `Cargo.lock` dos crates do workspace sem tocar em dependências externas, `frontend/package.json`, `frontend/package-lock.json`, workflows GitHub Actions, `scripts/package-macos.sh`, testes de mock do updater e fallback da UI), fechamento da seção `## [0.6.4] - 2026-11-17` no `CHANGELOG.md` com as três correções (catálogo "Outros", IP do QR Code do `/remote` em Docker e botão "+" do Setlist Panel), reabertura de `## [Unreleased]`, spec `docs/specs/2026-11-17-release-0-6-4.md`, plano `docs/plans/2026-11-17-release-0-6-4.md` e atualização de `docs/README.md`. Commit, tag `v0.6.4` e push deixados para a etapa manual. (2026-11-17 19:37:00 -03:00)
 

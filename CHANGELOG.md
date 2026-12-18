@@ -6,6 +6,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-18
+
+### Como acessar a mesa em outro computador
+1. Antes de atualizar, guarde um backup do banco e das mídias. A atualização aplica o schema 17.
+2. No computador que executa o OpenPresenter, abra `http://localhost:18080` e entre em **Configurações → Acesso em rede**.
+3. Crie e confirme um PIN de 3 a 12 dígitos. Prefira pelo menos 6. Não há PIN de fábrica.
+4. No outro computador, abra o endereço mostrado nessa aba e informe o PIN. Use uma rede confiável, pois HTTP transmite o PIN sem criptografia.
+
+A sessão vale até 12 horas. Trocar ou remover o PIN desconecta as outras mesas. O PIN persiste ao reiniciar o servidor e é desativado ao restaurar um backup.
+
 ### Corrigido
 - A mesa voltou a abrir pelo IP do servidor em outros computadores. Configure um PIN na mesa local em **Configurações → Acesso em rede**. O pareamento do celular e as saídas de leitura continuam independentes.
 

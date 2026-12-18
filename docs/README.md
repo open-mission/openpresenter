@@ -2,6 +2,10 @@
 
 Índice de toda a documentação do projeto.
 
+## Release 0.6.7
+
+- [Especificação](specs/2026-12-18-release-0-6-7.md) e [plano de lançamento](plans/2026-12-18-release-0-6-7.md)
+
 ## Mesa em rede
 
 - [Especificação](specs/2026-12-18-mesa-rede.md) e [plano](plans/2026-12-18-mesa-rede.md)
