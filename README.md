@@ -136,6 +136,14 @@ O OpenPresenter iniciará imediatamente e exibirá as URLs de acesso no terminal
 - **Controle Remoto (Mobile):** [http://localhost:18080/remote](http://localhost:18080/remote)
 - **API Status:** [http://localhost:18080/api/status](http://localhost:18080/api/status)
 
+### Como abrir a mesa em outro computador
+
+1. No computador que executa o OpenPresenter, abra [a mesa local](http://localhost:18080) e entre em **Configurações → Acesso em rede**.
+2. Crie e confirme o PIN. São aceitos de 3 a 12 dígitos. Prefira pelo menos seis. Não existe PIN de fábrica.
+3. No outro computador da mesma rede, abra o endereço mostrado na configuração, por exemplo `http://192.168.1.10:18080`, e informe o PIN. A raiz e `/admin` abrem a mesa. Para sair, use **Configurações → Acesso em rede → Sair da mesa neste computador**.
+
+O PIN permanece após reiniciar. Trocar ou desativar o PIN desconecta as outras mesas. Restaurar um backup desativa o PIN. A sessão dura até 12 horas. A troca do PIN, a restauração de backup e a instalação e reinicialização pelo atualizador ficam no servidor. Use uma rede de confiança. HTTP transmite o PIN sem criptografia. Não exponha a porta à internet.
+
 ### Como autorizar um controle remoto
 
 1. Abra a mesa no computador do servidor em [localhost](http://localhost:18080). A conexão direta local dá acesso administrativo. Proteja o acesso a esse computador.

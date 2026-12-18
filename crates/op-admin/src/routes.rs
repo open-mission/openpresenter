@@ -4265,7 +4265,7 @@ async fn get_active_service_roster(
     match db_guard.get_active_service_roster() {
         Ok(Some(mut roster)) => {
             if let Some(axum::Extension(access)) = access
-                && access.role != crate::access::Role::Admin
+                && !access.role.is_admin()
             {
                 roster.notes = None;
                 roster
@@ -4485,7 +4485,7 @@ async fn update_service_roster_item_status(
 
     let mut db_guard = db.lock().await;
     if let Some(axum::Extension(access)) = access
-        && access.role != crate::access::Role::Admin
+        && !access.role.is_admin()
     {
         let own = db_guard
             .get_active_service_roster()

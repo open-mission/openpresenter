@@ -6,6 +6,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Corrigido
+- A mesa voltou a abrir pelo IP do servidor em outros computadores. Configure um PIN na mesa local em **Configurações → Acesso em rede**. O pareamento do celular e as saídas de leitura continuam independentes.
+
 ## [0.6.6] - 2026-12-17
 
 ### Antes de atualizar

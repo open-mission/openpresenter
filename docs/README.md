@@ -2,6 +2,10 @@
 
 Índice de toda a documentação do projeto.
 
+## Mesa em rede
+
+- [Especificação](specs/2026-12-18-mesa-rede.md) e [plano](plans/2026-12-18-mesa-rede.md)
+
 ## Release 0.6.6
 
 - [Especificação](specs/2026-12-17-release-0-6-6.md) e [plano de lançamento](plans/2026-12-17-release-0-6-6.md)
@@ -458,6 +462,7 @@
 - [ADR 0015 — Suporte a Docker e Servidor Headless sem System Tray](decisions/0015-suporte-docker-e-servidor-headless-sem-system-tray.md)
 - [ADR 0016 — Mesa local, dispositivos pareados e saídas de leitura](decisions/0016-controle-local-e-remoto.md)
 - [ADR 0017 — Confirmação de setlists e entrega dos comandos ao vivo](decisions/0017-setlists-e-projecao.md)
+- [ADR 0018 — Mesa em rede](decisions/0018-mesa-em-rede.md)
 
 ## Marca e design
 

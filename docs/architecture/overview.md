@@ -8,7 +8,7 @@ Esta página descreve a arquitetura vigente do OpenPresenter Minimal. Ela deve s
 .
 ├── crates/
 │   ├── op-core/    # domínio puro: constantes, modelos de mídia, slides, Setlist, SetlistSummary, Song, SongSection, SongSummary, MediaFolder, TimerState, AppMeta, SessionInfo, Theme, saídas e mensagens WsMessage
-│   ├── op-db/      # SQLite, PRAGMAs, migrações numeradas (v1 a v16) e persistência da sessão, saídas, catálogo, setlists, pastas mapeadas e configurações
+│   ├── op-db/      # SQLite, PRAGMAs, migrações numeradas (v1 a v17) e persistência da sessão, saídas, catálogo, setlists, pastas mapeadas e configurações
 │   └── op-admin/   # binário open-presenter: servidor HTTP (Axum), armazenamento e streaming de mídias, busca online de letras (Holyrics, Vagalume), WebSocket, loop de timer global, estado global e estáticos
 ├── frontend/       # aplicação cliente em Svelte 5 + TypeScript + Vite + Tailwind CSS + shadcn-svelte
 │   ├── src/
@@ -110,10 +110,13 @@ crates/op-admin/src/
 - Schema v15 — índice de título de músicas com ordenação NOCASE.
 - Exceção da candidata teste-0.6.5-rc.1 — o índice de músicas já existia na v14. A abertura e a restauração reconhecem esse histórico e aplicam a seleção de setlists na v15.
 - Schema v16 — verificadores de PIN com PBKDF2-HMAC-SHA256 via `ring` em op-db. Cada PIN recebe salt aleatório e 600 mil iterações. Remove a coluna de PIN em texto e a configuração global legada.
+- Schema v17 — verificador do PIN da mesa em rede em `network_admin`. A restauração desativa esse acesso.
 - Migrações aplicadas permanecem imutáveis. A restauração de uma cópia antiga também executa as migrações pendentes.
 - Datas em RFC 3339 UTC com milissegundos.
 
 ## Acesso e publicação de estado
+
+O [ADR 0018](../decisions/0018-mesa-em-rede.md) permite uma sessão de mesa em rede com PIN próprio. A sessão recebe os eventos de administração e pode operar a projeção. O servidor limita as tentativas de login por IP e globalmente. A troca do PIN invalida as sessões da mesa em rede, inclusive nos sockets abertos.
 
 O [ADR 0016](../decisions/0016-controle-local-e-remoto.md) define a mesa local e as sessões em memória. O roteador compartilhado com os testes valida a origem, o endereço do cliente e as permissões. O socket revalida a sessão durante o uso e filtra eventos por papel. Saídas abrem `/ws?output=1` com permissão de leitura até na mesa local. O estado inicial de uma saída inclui os itens da programação. O canal de login sem sessão não registra uma saída. O canal de voluntário recebe notificações de equipe sem a programação. Como os links de saída são públicos na rede, o indicador de tela conectada confirma apenas uma conexão declarada pelo cliente.
 

@@ -21,6 +21,7 @@ use std::{
 #[derive(Default)]
 pub struct Sessions {
     generation: u64,
+    panel_attempts: Option<(Instant, u8)>,
     tokens: HashMap<String, (Instant, Role)>,
     code: Option<(String, Instant)>,
     attempts: HashMap<IpAddr, (Instant, u8)>,
@@ -29,6 +30,7 @@ pub struct Sessions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Admin,
+    NetworkAdmin,
     Operator(Option<String>),
     Member(String),
     Viewer,
@@ -42,6 +44,12 @@ pub struct Access {
     peer: IpAddr,
 }
 
+impl Role {
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Self::Admin | Self::NetworkAdmin)
+    }
+}
+
 impl Access {
     pub fn member(&self) -> Option<&str> {
         match &self.role {
@@ -50,7 +58,10 @@ impl Access {
         }
     }
     pub fn can_control(&self) -> bool {
-        matches!(self.role, Role::Admin | Role::Operator(_))
+        matches!(
+            self.role,
+            Role::Admin | Role::NetworkAdmin | Role::Operator(_)
+        )
     }
     pub async fn valid(&self, state: &AppState) -> bool {
         match &self.token {
@@ -68,7 +79,7 @@ impl Access {
         match message {
             WsMessage::Ping => true,
             WsMessage::Identify { client_type, .. } => match self.role {
-                Role::Admin => true,
+                Role::Admin | Role::NetworkAdmin => true,
                 Role::Output => matches!(
                     client_type.as_str(),
                     "public" | "stage" | "lower-third" | "obs" | "lower"
@@ -76,12 +87,12 @@ impl Access {
                 Role::Member(_) | Role::Operator(_) => client_type == "remote",
                 Role::Viewer => false,
             },
-            WsMessage::ReloadClients { .. } => self.role == Role::Admin,
+            WsMessage::ReloadClients { .. } => self.role.is_admin(),
             _ => self.can_control(),
         }
     }
     pub fn receives(&self, message: &WsMessage) -> bool {
-        if self.role == Role::Admin {
+        if self.role.is_admin() {
             return true;
         }
         if matches!(self.role, Role::Viewer | Role::Member(_)) {
@@ -115,6 +126,15 @@ fn display_key(key: &str) -> bool {
 }
 
 fn allowed(role: &Role, method: &Method, path: &str, raw: &str) -> bool {
+    if role == &Role::NetworkAdmin {
+        return !matches!(
+            path,
+            "/api/auth/panel-pin"
+                | "/api/backup/import"
+                | "/api/updater/install"
+                | "/api/updater/restart"
+        );
+    }
     if role == &Role::Admin {
         return true;
     }
@@ -258,7 +278,7 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         access.role = Role::Output;
         access.token = None;
     }
-    if path == "/api/status" && access.role != Role::Admin && req.method() == Method::GET {
+    if path == "/api/status" && !access.role.is_admin() && req.method() == Method::GET {
         return Json(json!({"app_name":op_core::APP_NAME,"version":op_core::VERSION}))
             .into_response();
     }
@@ -277,6 +297,7 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
             | "/api/auth/members"
             | "/api/auth/departments"
             | "/api/auth/pair"
+            | "/api/auth/panel"
             | "/api/auth/logout"
             | "/api/auth/local"
     ) && !allowed(&access.role, req.method(), path, req.uri().path())
@@ -288,10 +309,17 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
     let revoke = (path == "/api/teams/members/{id}"
         && matches!(*req.method(), Method::PUT | Method::DELETE))
         || path == "/api/backup/import";
+    let restoring = path == "/api/backup/import";
     req.extensions_mut().insert(access);
     let mut response = next.run(req).await;
     if revoke && response.status().is_success() {
-        state.sessions.lock().await.revoke();
+        let mut sessions = state.sessions.lock().await;
+        sessions.revoke();
+        if restoring {
+            sessions
+                .tokens
+                .retain(|_, (_, role)| *role != Role::NetworkAdmin);
+        }
     }
     response
         .headers_mut()
@@ -317,7 +345,7 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
 impl Sessions {
     fn revoke(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.tokens.retain(|_, (_, role)| *role == Role::Admin);
+        self.tokens.retain(|_, (_, role)| role.is_admin());
         self.code = None;
     }
     fn attempt(&mut self, peer: IpAddr) -> Result<(), StatusCode> {
@@ -366,6 +394,8 @@ impl Sessions {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/auth/session", get(session))
+        .route("/api/auth/panel", post(panel_login))
+        .route("/api/auth/panel-pin", post(configure_pin))
         .route("/api/auth/code", post(code))
         .route("/api/auth/pair", post(pair))
         .route("/api/auth/member", post(member))
@@ -378,11 +408,100 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn session(Extension(access): Extension<Access>) -> Json<Value> {
+async fn session(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+) -> Json<Value> {
+    let role = match access.role {
+        Role::Admin | Role::NetworkAdmin => "admin",
+        Role::Operator(_) => "operator",
+        Role::Member(_) => "member",
+        _ => "anonymous",
+    };
+    let enabled = match &state.db {
+        Some(db) => db.lock().await.network_pin_enabled().unwrap_or(false),
+        None => false,
+    };
     Json(
-        json!({"role":match access.role{Role::Admin=>"admin",Role::Operator(_)=>"operator",Role::Member(_)=>"member",Role::Viewer|Role::Output=>"anonymous"},"member_id":access.member()}),
+        json!({"role":role,"member_id":access.member(),"local_admin":access.role==Role::Admin,"panel_enabled":enabled}),
     )
 }
+
+#[derive(Deserialize)]
+struct PanelPin {
+    pin: String,
+}
+
+impl PanelPin {
+    fn valid(&self) -> bool {
+        (3..=12).contains(&self.pin.len()) && self.pin.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+async fn configure_pin(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<PanelPin>,
+) -> Result<StatusCode, StatusCode> {
+    if access.role != Role::Admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !input.pin.is_empty() && !input.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let db = state.db.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || db.blocking_lock().set_network_pin(&input.pin))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut sessions = state.sessions.lock().await;
+    sessions.generation = sessions.generation.wrapping_add(1);
+    sessions
+        .tokens
+        .retain(|_, (_, role)| *role != Role::NetworkAdmin);
+    sessions.panel_attempts = None;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn panel_login(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<PanelPin>,
+) -> Result<Response, StatusCode> {
+    if !input.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let generation = {
+        let mut sessions = state.sessions.lock().await;
+        sessions.attempt(access.peer)?;
+        let now = Instant::now();
+        let window = sessions.panel_attempts.get_or_insert((now, 0));
+        if now.duration_since(window.0) >= Duration::from_secs(300) {
+            *window = (now, 0)
+        }
+        if window.1 >= 10 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        window.1 += 1;
+        sessions.generation
+    };
+    let db = state.db.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let verify = db
+        .lock()
+        .await
+        .network_pin_check()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let valid = tokio::task::spawn_blocking(move || verify(&input.pin))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut sessions = state.sessions.lock().await;
+    if !valid || generation != sessions.generation {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    sessions.panel_attempts = None;
+    sessions.issue(&access, Role::NetworkAdmin, json!({"ok":true}))
+}
+
 async fn code(State(state): State<AppState>) -> Result<Json<Value>, StatusCode> {
     let mut bytes = [0u8; 4];
     SystemRandom::new()
@@ -543,6 +662,88 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 3000))));
         req
     }
+    #[tokio::test]
+    async fn network_panel_requires_local_setup_and_revokes_old_sessions() {
+        let (state, _dir) = crate::tests::mock_state_with_db();
+        let app = crate::build_router(state.clone());
+        let local = |pin: &str| {
+            request(
+                "POST",
+                "/api/auth/panel-pin",
+                "localhost",
+                json!({"pin":pin}),
+            )
+        };
+        let remote =
+            |pin: &str| request("POST", "/api/auth/panel", "mesa.test", json!({"pin":pin}));
+        assert_eq!(
+            app.clone().oneshot(remote("234")).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.clone().oneshot(local("12a")).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            app.clone().oneshot(local("234")).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            app.clone().oneshot(remote("123")).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let login = app.clone().oneshot(remote("234")).await.unwrap();
+        assert_eq!(login.status(), StatusCode::OK);
+        let cookie = login.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        let authenticated = |method, path| {
+            let mut req = request(method, path, "mesa.test", json!({"pin":"1234"}));
+            req.headers_mut()
+                .insert(header::COOKIE, cookie.parse().unwrap());
+            req
+        };
+        let admin = || authenticated("GET", "/api/connections");
+        assert_eq!(
+            app.clone().oneshot(admin()).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.clone()
+                .oneshot(authenticated("POST", "/api/auth/panel-pin"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let socket = Access {
+            role: Role::NetworkAdmin,
+            token: Some(cookie.split_once('=').unwrap().1.into()),
+            peer: IpAddr::from([127, 0, 0, 1]),
+        };
+        assert!(socket.valid(&state).await && socket.accepts(&WsMessage::StopPresentation));
+        assert_eq!(
+            app.clone().oneshot(local("987654")).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert!(!socket.valid(&state).await);
+        assert_eq!(
+            app.clone().oneshot(admin()).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            app.clone().oneshot(local("")).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            app.oneshot(remote("987654")).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
     #[tokio::test]
     async fn operator_code_is_local_single_use_and_revocable() {
         let state = crate::tests::mock_state();
