@@ -6,8 +6,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-17
+
+### Antes de atualizar
+- Guarde um backup protegido do banco e das mídias. Cópias antigas podem conter PINs em texto. Para voltar à versão anterior, restaure a cópia anterior com o executável correspondente.
+- Na mesa local, abra **Controle Remoto Mobile** e gere um código para cada dispositivo. Cada código vale cinco minutos e funciona uma vez. A sessão expira em 12 horas ou ao reiniciar o servidor. Os links de projeção continuam públicos na rede.
+- Na ponte do Docker, configure `OPENPRESENTER_ADMIN_PEER` com o IP do host visto pelo contêiner e `OPENPRESENTER_ADMIN_KEY` com uma chave aleatória de pelo menos 32 caracteres. Acesse a mesa por localhost. Não exponha a porta diretamente à internet.
+- Integrações remotas precisam de sessão autorizada para controlar a apresentação. Para apenas acompanhar a projeção por WebSocket, use `/ws?output=1`. A API de membros devolve `has_pin` em vez de devolver o PIN.
+
 ### Alterado
-- Controles remotos precisam de novo pareamento por código de uso único gerado na mesa. Links das saídas continuam em modo de leitura. O acesso administrativo via ponte do Docker requer uma chave local e o IP de origem configurado.
+- A mesa permite revogar os acessos remotos. Voluntários podem consultar a própria escala e responder por sua participação sem controlar a projeção.
 - As saídas só servem arquivos de mídia reconhecidos dentro das pastas compartilhadas.
 - PINs de membros passam a ser verificados no servidor. Na edição, deixar o campo vazio preserva o PIN. A migração remove o PIN global e substitui os PINs em texto por verificadores com salt.
 - Excluir a setlist ativa seleciona a próxima automaticamente. A última setlist fica protegida.
@@ -15,11 +23,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - O proxy de desenvolvimento do Vite fica restrito ao computador local e aponta para a porta padrão 18080.
 
 ### Corrigido
+- O atualizador deixou de oferecer versões experimentais ou tags inválidas como atualização da versão estável.
+- Bancos da versão experimental teste-0.6.5-rc.1 podem ser atualizados ou restaurados sem repetir a criação do índice de músicas.
 - Tentar ativar uma setlist inexistente preserva a seleção anterior, inclusive após reiniciar.
 - Setlists com itens inválidos geram erro de leitura e são preservadas. A abertura recupera a programação mais recente quando nenhuma está ativa.
 
 ### Desempenho
-- Comandos ao vivo via WebSocket aplicam a mudança antes de enfileirar a auditoria.
+- Comandos ao vivo por HTTP e WebSocket atualizam a projeção antes de enfileirar a auditoria. A gravação da preferência de fundo também ocorre em segundo plano.
+
+### Manutenção
+- O CI confere formatação, tipos, testes e build headless em pull requests. Um teste compara as operações registradas com o inventário da API e as operações publicadas no OpenAPI.
 
 ## [0.6.4] - 2026-11-17
 
