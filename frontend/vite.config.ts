@@ -12,15 +12,15 @@ export default defineConfig({
     },
   },
   server: {
-    host: true, // Expor na rede local (0.0.0.0) para acesso em celulares, tablets e TVs
+    host: "127.0.0.1", // O proxy de desenvolvimento acessa a mesa por loopback.
     port: 5173,
     proxy: {
-      '/api': 'http://127.0.0.1:3000',
+      '/api': 'http://127.0.0.1:18080',
       '/ws': {
-        target: 'ws://127.0.0.1:3000',
+        target: 'ws://127.0.0.1:18080',
         ws: true,
       },
-      '/media': 'http://127.0.0.1:3000',
+      '/media': 'http://127.0.0.1:18080',
     },
   },
 })

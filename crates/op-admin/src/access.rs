@@ -20,6 +20,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Sessions {
+    generation: u64,
     tokens: HashMap<String, (Instant, Role)>,
     code: Option<(String, Instant)>,
     attempts: HashMap<IpAddr, (Instant, u8)>,
@@ -301,6 +302,7 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
 
 impl Sessions {
     fn revoke(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.tokens.retain(|_, (_, role)| *role == Role::Admin);
         self.code = None;
     }
@@ -483,7 +485,11 @@ async fn member(
     Extension(access): Extension<Access>,
     Json(login): Json<Login>,
 ) -> Result<Response, StatusCode> {
-    state.sessions.lock().await.attempt(access.peer)?;
+    let generation = {
+        let mut sessions = state.sessions.lock().await;
+        sessions.attempt(access.peer)?;
+        sessions.generation
+    };
     let db = state.db.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let user = tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
@@ -493,11 +499,12 @@ async fn member(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(StatusCode::UNAUTHORIZED)?;
-    state
-        .sessions
-        .lock()
-        .await
-        .issue(&access, Role::Member(user.id.clone()), profile(user))
+    // Uma revogação durante a verificação do PIN também invalida este login.
+    let mut sessions = state.sessions.lock().await;
+    if sessions.generation != generation {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    sessions.issue(&access, Role::Member(user.id.clone()), profile(user))
 }
 
 #[cfg(test)]
