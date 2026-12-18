@@ -566,8 +566,8 @@ export interface TeamDepartment {
   color: string;
   icon: string;
   display_order: number;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface UpsertTeamDepartment {
@@ -580,10 +580,18 @@ export interface UpsertTeamDepartment {
 
 export type TeamMemberRole = 'leader' | 'vice_leader' | 'member';
 
+export type AuthSessionRole = 'anonymous' | 'viewer' | 'member' | 'operator' | 'admin';
+
+export interface AuthSessionResponse {
+  role: AuthSessionRole;
+  member_id: string | null;
+}
+
 export interface RemoteAuthSession {
   member_id: string;
   name: string;
   role: TeamMemberRole;
+  auth_role: AuthSessionRole;
   can_control_remote: boolean;
   color: string;
   department_ids: string[];
@@ -599,13 +607,13 @@ export interface TeamMember {
   color: string;
   role: TeamMemberRole;
   can_control_remote: boolean;
-  pin?: string | null;
+  has_pin: boolean;
   notes?: string | null;
   is_active: boolean;
   department_ids: string[];
   departments?: string[];
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface UpsertTeamMember {
@@ -616,6 +624,7 @@ export interface UpsertTeamMember {
   color?: string | null;
   role?: TeamMemberRole | null;
   can_control_remote?: boolean | null;
+  /** `null` ou omitido preserva, `""` remove, 4–8 dígitos define novo PIN */
   pin?: string | null;
   notes?: string | null;
   is_active?: boolean | null;

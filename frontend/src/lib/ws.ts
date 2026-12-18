@@ -98,7 +98,8 @@ export function initWebSocket(clientType: 'admin' | 'public' | 'stage' | 'remote
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
-  const wsUrl = `${protocol}//${host}/ws`;
+  const output = ['stage', 'public', 'lower-third'].includes(clientType);
+  const wsUrl = `${protocol}//${host}/ws${output ? '?output=1' : ''}`;
 
   try {
     socket = new WebSocket(wsUrl);
@@ -226,6 +227,7 @@ export function reconnectWebSocket(clientType: 'admin' | 'public' | 'stage' | 'r
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  closeWebSocket();
   initWebSocket(clientType);
 }
 

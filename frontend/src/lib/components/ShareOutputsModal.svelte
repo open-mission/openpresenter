@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import PairingPanel from './share-outputs/PairingPanel.svelte';
   import CastControl from './CastControl.svelte';
   import { ShareOutputsController } from './share-outputs/controller.svelte';
   import ShareOutputsHeader from './share-outputs/ShareOutputsHeader.svelte';
@@ -78,6 +79,7 @@
             id={`share-panel-${controller.activeTab}`}
             aria-labelledby={`share-tab-${controller.activeTab}`}
           >
+            {#if controller.activeTab === 'remote'}<PairingPanel />{/if}
             <ShareOutputsQrView
               qrCodeDataUrl={controller.qrCodeDataUrl}
               description={controller.currentDescription}

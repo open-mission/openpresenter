@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AdminGate from '$lib/components/AdminGate.svelte';
   import AdminView from '$lib/views/AdminView.svelte';
   import PublicView from '$lib/views/PublicView.svelte';
   import StageView from '$lib/views/StageView.svelte';
@@ -143,6 +144,6 @@
 {:else if viewMode === 'lower-third'}
   <LowerThirdView />
 {:else}
-  <AdminView />
+  <AdminGate><AdminView /></AdminGate>
   <Sonner position={$toastPositionStore} richColors closeButton />
 {/if}

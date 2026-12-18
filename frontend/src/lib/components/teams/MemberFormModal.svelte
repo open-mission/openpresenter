@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Crown, Lock, MonitorPlay, Shield, User } from 'lucide-svelte';
+  import { Crown, Eye, EyeOff, KeyRound, Shield, User } from 'lucide-svelte';
   import type { TeamDepartment, TeamMember, TeamMemberRole, UpsertTeamMember } from '$lib/types';
   import { saveMember } from '$lib/teams';
   import { notifySuccess } from '$lib/toast';
@@ -32,6 +32,8 @@
   let canControlRemote = $state(false);
   let isActive = $state(true);
   let pin = $state('');
+  let removePin = $state(false);
+  let showPin = $state(false);
   let isSaving = $state(false);
   let errorMessage = $state('');
 
@@ -48,12 +50,17 @@
     departmentIds = [...(member?.department_ids ?? [])];
     canControlRemote = member?.can_control_remote ?? false;
     isActive = member?.is_active ?? true;
-    pin = member?.pin ?? '';
+    pin = '';
+    removePin = false;
+    showPin = false;
     isSaving = false;
     errorMessage = '';
   });
 
-  const isValid = $derived(name.trim().length > 0 && pin.length <= 8);
+  const pinLengthInvalid = $derived(
+    !removePin && pin.length > 0 && (pin.length < 4 || pin.length > 8)
+  );
+  const isValid = $derived(name.trim().length > 0 && !pinLengthInvalid);
 
   function toggleDepartment(id: string, checked: boolean) {
     departmentIds = checked
@@ -66,6 +73,17 @@
     const digits = input.value.replace(/\D/g, '').slice(0, 8);
     pin = digits;
     input.value = digits;
+    if (digits.length > 0) {
+      removePin = false;
+    }
+  }
+
+  function toggleRemovePin() {
+    removePin = !removePin;
+    if (removePin) {
+      pin = '';
+      showPin = false;
+    }
   }
 
   async function handleSubmit(e: SubmitEvent) {
@@ -74,12 +92,13 @@
     isSaving = true;
     errorMessage = '';
     try {
+      const pinPayload = removePin ? '' : pin ? pin : null;
       const payload: UpsertTeamMember = {
         name: name.trim(),
         phone: phone.trim() || null,
         role,
         can_control_remote: canControlRemote,
-        pin: pin || null,
+        pin: pinPayload,
         notes: notes.trim() || null,
         department_ids: departmentIds,
         is_active: isActive,
@@ -100,7 +119,7 @@
   {open}
   size="lg"
   title={member ? 'Editar Voluntário' : 'Novo Voluntário'}
-  description="Dados pessoais, cargo, departamentos e permissões de acesso ao controle remoto."
+  description="Dados pessoais, cargo, departamentos e PIN de acesso à escala."
   {onclose}
 >
   <form id="member-form" class="space-y-4" onsubmit={handleSubmit}>
@@ -210,69 +229,80 @@
         </fieldset>
 
         <div class="p-3 rounded-xl bg-muted/40 border border-border space-y-3">
-          <div class="flex items-start justify-between gap-3">
-            <div class="space-y-0.5 min-w-0">
-              <div class="flex items-center gap-1.5">
-                <MonitorPlay
-                  size={14}
-                  class={canControlRemote ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground'}
-                />
-                <span class="text-xs font-bold text-foreground">Controle Remoto (/remote)</span>
-              </div>
-              <p class="text-[11px] text-muted-foreground leading-relaxed">
-                Permite disparar slides, músicas e bíblia pelo celular.
-              </p>
+          <p class="text-xs text-muted-foreground">O PIN pessoal permite consultar a escala. Para controlar a projeção, pareie o dispositivo em Compartilhar saídas → Remoto.</p>
+          <div class="pt-2 border-t border-border space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label for="member-pin" class="block text-xs font-semibold text-foreground">
+                PIN de Acesso Pessoal (opcional, 4 a 8 dígitos)
+              </label>
+              {#if member?.has_pin}
+                <button
+                  type="button"
+                  aria-pressed={removePin}
+                  onclick={toggleRemovePin}
+                  class="min-h-7 px-2.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer {removePin
+                    ? 'bg-red-500/10 border-red-500/35 text-red-700 dark:text-red-300 hover:bg-red-500/20'
+                    : 'bg-background border-border text-muted-foreground hover:text-foreground hover:bg-muted'}"
+                >
+                  {removePin ? 'Cancelar remoção' : 'Remover PIN'}
+                </button>
+              {/if}
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={canControlRemote}
-              aria-label="Permitir controle remoto"
-              onclick={() => (canControlRemote = !canControlRemote)}
-              class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer mt-0.5 {canControlRemote
-                ? 'bg-primary border-primary'
-                : 'bg-muted border-border'}"
-            >
-              <span
-                class="inline-block h-4 w-4 rounded-full bg-background shadow transition-transform {canControlRemote
-                  ? 'translate-x-6'
-                  : 'translate-x-1'}"
-              ></span>
-            </button>
-          </div>
 
-          <p
-            class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border {canControlRemote
-              ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border-emerald-500/35'
-              : 'text-muted-foreground bg-background border-border'}"
-          >
-            {#if canControlRemote}
-              <MonitorPlay size={11} />
-              <span>Operador de projeção liberado</span>
-            {:else}
-              <Lock size={11} />
-              <span>Apenas visualização da escala</span>
+            {#if member?.has_pin}
+              <p
+                class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-1 rounded-md border {removePin
+                  ? 'text-red-700 dark:text-red-300 bg-red-500/10 border-red-500/35'
+                  : 'text-sky-700 dark:text-sky-300 bg-sky-500/10 border-sky-500/35'}"
+              >
+                <KeyRound size={11} aria-hidden="true" />
+                <span>
+                  {removePin
+                    ? 'O PIN atual será removido ao salvar'
+                    : 'PIN ativo — deixe o campo vazio para manter o atual'}
+                </span>
+              </p>
             {/if}
-          </p>
 
-          <div class="pt-2 border-t border-border">
-            <label for="member-pin" class="block text-xs font-semibold text-foreground mb-1">
-              PIN de Acesso Pessoal (opcional, até 8 dígitos)
-            </label>
-            <input
-              id="member-pin"
-              type="text"
-              inputmode="numeric"
-              autocomplete="off"
-              maxlength="8"
-              value={pin}
-              oninput={handlePinInput}
-              placeholder="Sem PIN (acesso com 1 toque)"
-              class="w-full h-9 px-2.5 rounded-lg border border-border bg-background text-sm font-mono tracking-widest text-foreground placeholder:text-muted-foreground placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-ring/50"
-            />
-            <p class="text-[11px] text-muted-foreground mt-1">
-              Protege o perfil deste voluntário no login do <code>/remote</code>.
-            </p>
+            <div class="relative">
+              <input
+                id="member-pin"
+                type={showPin ? 'text' : 'password'}
+                inputmode="numeric"
+                autocomplete="new-password"
+                maxlength="8"
+                disabled={removePin}
+                value={pin}
+                oninput={handlePinInput}
+                placeholder={member?.has_pin
+                  ? 'Deixe em branco para manter o PIN atual'
+                  : 'Sem PIN (4 a 8 dígitos para ativar)'}
+                class="w-full h-9 pl-2.5 pr-9 rounded-lg border border-border bg-background text-sm font-mono tracking-widest text-foreground placeholder:text-muted-foreground placeholder:tracking-normal placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-ring/50 disabled:opacity-50"
+              />
+              <button
+                type="button"
+                disabled={removePin}
+                onclick={() => (showPin = !showPin)}
+                aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                class="h-7 w-7 rounded-md absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer disabled:opacity-40"
+              >
+                {#if showPin}
+                  <EyeOff size={14} aria-hidden="true" />
+                {:else}
+                  <Eye size={14} aria-hidden="true" />
+                {/if}
+              </button>
+            </div>
+
+            {#if pinLengthInvalid}
+              <p role="alert" class="text-[11px] font-medium text-red-700 dark:text-red-300">
+                Digite entre 4 e 8 dígitos numéricos (ou deixe em branco).
+              </p>
+            {:else}
+              <p class="text-[11px] text-muted-foreground">
+                Protege o perfil deste voluntário no login do <code>/remote</code>.
+              </p>
+            {/if}
           </div>
         </div>
 
