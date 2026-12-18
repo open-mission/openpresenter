@@ -340,24 +340,6 @@ export async function reorderSetlistItems(items: MediaItem[]) {
   }
 }
 
-export async function switchActiveSetlist(setlistId: string) {
-  try {
-    const res = await fetch(`/api/setlists/${setlistId}/active`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      const data: Setlist = await res.json();
-      activeSetlist.set(data);
-      mediaItemsList.set(data.items);
-    } else {
-      reportCommandFailure('trocar setlist');
-    }
-  } catch (err) {
-    console.error('Erro ao ativar setlist:', err);
-    reportCommandFailure('trocar setlist');
-  }
-}
-
 export function startTimer() {
   sendWsMessage({ type: 'start_timer' });
   void postCommand('/api/timer/start', undefined, 'iniciar cronômetro');
