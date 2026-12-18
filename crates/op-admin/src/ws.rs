@@ -46,45 +46,63 @@ async fn ws_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, state, client_ip))
 }
 
+/// Assina durante a leitura do estado. Nenhuma trava permanece durante o envio.
+pub(crate) async fn subscribe_snapshot(
+    state: &AppState,
+) -> (tokio::sync::broadcast::Receiver<WsMessage>, [WsMessage; 2]) {
+    let presentation = state.presentation.read().await;
+    let media = state.media_items.read().await;
+    let connections = state.connections.read().await;
+    (
+        state.broadcast_tx.subscribe(),
+        [
+            WsMessage::SyncState {
+                presentation: presentation.clone(),
+                media_items: media.clone(),
+            },
+            WsMessage::ConnectionsUpdated {
+                connections: connections.clone(),
+            },
+        ],
+    )
+}
+
+async fn send_message(
+    sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    message: WsMessage,
+) -> bool {
+    let Ok(json) = serde_json::to_string(&message) else {
+        return false;
+    };
+    sender.send(Message::Text(json.into())).await.is_ok()
+}
+
 async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
     let (mut sender, mut receiver) = socket.split();
     let conn_id = format!("conn-{}", NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed));
 
-    // 1. Envia estado inicial completo ao cliente conectado
-    let presentation = state.presentation.read().await.clone();
-    let media_items = state.media_items.read().await.clone();
-
-    let initial_sync = WsMessage::SyncState {
-        presentation,
-        media_items,
-    };
-
-    if let Ok(json) = serde_json::to_string(&initial_sync)
-        && let Err(err) = sender.send(Message::Text(json.into())).await
-    {
-        warn!("Falha ao enviar estado inicial para cliente WebSocket: {err}");
-        return;
-    }
-
-    // Envia lista atual de conexões
-    let current_conns = state.get_connections().await;
-    let conns_sync = WsMessage::ConnectionsUpdated {
-        connections: current_conns,
-    };
-    if let Ok(json) = serde_json::to_string(&conns_sync) {
-        let _ = sender.send(Message::Text(json.into())).await;
-    }
-
-    // 2. Cria canal de escuta do broadcast interno do servidor
-    let mut broadcast_rx = state.broadcast_tx.subscribe();
-
-    // 3. Tarefa para transmitir mensagens de broadcast ao cliente
-    let send_task = tokio::spawn(async move {
-        while let Ok(msg) = broadcast_rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&msg)
-                && sender.send(Message::Text(json.into())).await.is_err()
-            {
-                break;
+    let (reply_tx, mut replies) = tokio::sync::mpsc::channel(8);
+    let outgoing = state.clone();
+    let mut send_task = tokio::spawn(async move {
+        'sync: loop {
+            let (mut events, initial) = subscribe_snapshot(&outgoing).await;
+            for message in initial {
+                if !send_message(&mut sender, message).await {
+                    return;
+                }
+            }
+            loop {
+                let message = tokio::select! {
+                    reply=replies.recv()=>match reply { Some(message)=>message,None=>return },
+                    event=events.recv()=>match event {
+                        Ok(message)=>message,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>continue 'sync,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed)=>return,
+                    }
+                };
+                if !send_message(&mut sender, message).await {
+                    return;
+                }
             }
         }
     });
@@ -94,7 +112,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
     let conn_id_for_cleanup = conn_id.clone();
 
     // 4. Loop de leitura de mensagens enviadas pelo cliente
-    while let Some(result) = receiver.next().await {
+    while let Some(result) = tokio::select! {
+        result=receiver.next()=>result,
+        _=&mut send_task=>None,
+    } {
         match result {
             Ok(Message::Text(text)) => {
                 debug!("Mensagem WebSocket recebida: {text}");
@@ -310,7 +331,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, client_ip: String) {
                         let _ = state.broadcast_tx.send(WsMessage::ReloadClients { target });
                     }
                     Ok(WsMessage::Ping) => {
-                        let _ = state.broadcast_tx.send(WsMessage::Pong);
+                        if reply_tx.send(WsMessage::Pong).await.is_err() {
+                            break;
+                        }
                     }
                     Ok(_) => {}
                     Err(err) => {

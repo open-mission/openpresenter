@@ -673,6 +673,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn websocket_snapshot_recovers_after_lag_and_keeps_next_event() {
+        use op_core::WsMessage;
+        let state = mock_state();
+        let (mut slow, _) = ws::subscribe_snapshot(&state).await;
+        for _ in 0..300 {
+            state.broadcast_tx.send(WsMessage::Ping).unwrap();
+        }
+        state.select_slide("song-1".into(), 1).await;
+        assert!(matches!(
+            slow.recv().await,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+        ));
+        let (mut events, [snapshot, _]) = ws::subscribe_snapshot(&state).await;
+        state.stop_presentation().await;
+        assert!(
+            matches!(snapshot,WsMessage::SyncState{presentation,..} if presentation.active_slide_index==Some(1))
+        );
+        assert!(
+            matches!(events.recv().await,Ok(WsMessage::StateUpdated{presentation}) if presentation.active_media_id.is_none())
+        );
+    }
+
+    #[tokio::test]
     async fn production_router_upgrades_websocket() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
