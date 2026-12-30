@@ -84,6 +84,56 @@ export async function pairRemoteOperator(
   }
 }
 
+export async function unlockWithMasterPassword(
+  password: string
+): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const clean = password.trim();
+  if (clean.length < 4) {
+    return { ok: false, error: 'Digite a senha master (mínimo 4 caracteres).' };
+  }
+  try {
+    const res = await fetch('/api/auth/master', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) {
+      const error = await parseHttpErrorMessage(
+        res,
+        'Senha master inválida. Confira nas Configurações → Acesso em rede.'
+      );
+      return { ok: false, error, status: res.status };
+    }
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      error: 'Servidor da mesa inacessível. Verifique a conexão Wi-Fi.',
+    };
+  }
+}
+
+export async function activateTrustedDevice(
+  token: string
+): Promise<{ ok: boolean; deviceName?: string }> {
+  const clean = token.trim();
+  if (clean.length < 32) return { ok: false };
+  try {
+    const res = await fetch('/api/auth/trusted-device/activate', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: clean }),
+    });
+    if (!res.ok) return { ok: false };
+    const data = (await res.json()) as { ok?: boolean; device?: { name?: string } };
+    return { ok: data?.ok === true, deviceName: data?.device?.name };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'OP';

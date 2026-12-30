@@ -11,6 +11,7 @@
     Film,
     Volume2,
     Palette,
+    Type,
     Boxes,
   } from 'lucide-svelte';
   import Button from './ui/Button.svelte';
@@ -23,6 +24,7 @@
   import VideosTab from './bottom-panel/VideosTab.svelte';
   import AudiosTab from './bottom-panel/AudiosTab.svelte';
   import BackgroundsTab from './bottom-panel/BackgroundsTab.svelte';
+  import FontsTab from './bottom-panel/FontsTab.svelte';
   import OthersTab from './bottom-panel/OthersTab.svelte';
   import CreateFolderModal from './bottom-panel/CreateFolderModal.svelte';
   import ConfirmModal from './bottom-panel/ConfirmModal.svelte';
@@ -41,6 +43,7 @@
     | 'videos'
     | 'audios'
     | 'backgrounds'
+    | 'fonts'
     | 'bible'
     | 'others';
 
@@ -102,6 +105,12 @@
       label: 'Fundos & Gradientes',
       icon: Palette,
       iconClass: 'text-fuchsia-600 dark:text-fuchsia-400',
+    },
+    {
+      id: 'fonts',
+      label: 'Fontes',
+      icon: Type,
+      iconClass: 'text-sky-600 dark:text-sky-400',
     },
     {
       id: 'others',
@@ -179,6 +188,7 @@
     videos: false,
     audios: false,
     backgrounds: false,
+    fonts: false,
     others: false,
   });
 
@@ -188,6 +198,7 @@
   let videosCount = $state<number | null>(null);
   let audiosCount = $state<number | null>(null);
   let backgroundsCount = $state<number>(BACKGROUND_PRESETS.length);
+  let fontsCount = $state<number | null>(null);
 
   // Shared media folder list (fetched lazily once when Images or Videos tab opens)
   let folders = $state<MediaFolder[]>([]);
@@ -490,6 +501,8 @@
         return audiosCount;
       case 'backgrounds':
         return backgroundsCount;
+      case 'fonts':
+        return fontsCount;
       case 'others':
         return visitedTabs.others || $customItemsStore.length > 0
           ? $customItemsStore.length
@@ -758,6 +771,27 @@
         onrequestconfirm={requestConfirm}
         oncountchange={(c) => {
           backgroundsCount = c;
+        }}
+      />
+    </div>
+  {/if}
+
+  {#if visitedTabs.fonts}
+    <div
+      id="panel-fonts"
+      role="tabpanel"
+      tabindex="-1"
+      aria-labelledby="tab-fonts"
+      aria-hidden={isCollapsed || activeTab !== 'fonts'}
+      class={cn(
+        'flex-1 flex flex-col min-w-0 overflow-hidden',
+        (isCollapsed || activeTab !== 'fonts') && 'hidden'
+      )}
+    >
+      <FontsTab
+        active={!isCollapsed && activeTab === 'fonts'}
+        oncountchange={(c) => {
+          fontsCount = c;
         }}
       />
     </div>

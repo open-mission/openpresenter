@@ -18,8 +18,13 @@
   } from 'lucide-svelte';
   import type { TeamMember, TeamDepartment } from '$lib/types';
   import { formatMemberRoleLabel } from '$lib/teams';
-  import { createGuestOperatorSession, loginWithMember } from '$lib/remoteAuth';
-  import { fetchJsonWithError, getInitials, pairRemoteOperator } from '$lib/remoteData';
+  import { createGuestOperatorSession, fetchAuthSession, loginWithMember } from '$lib/remoteAuth';
+  import {
+    fetchJsonWithError,
+    getInitials,
+    pairRemoteOperator,
+    unlockWithMasterPassword,
+  } from '$lib/remoteData';
   import { initAppTheme, setTheme, themeStore } from '$lib/settings';
   import RemoteDialog from '$lib/components/remote/RemoteDialog.svelte';
 
@@ -42,8 +47,11 @@
   let showMemberPin = $state(false);
   let isSubmittingMember = $state(false);
 
-  // Modal de acesso de operador convidado via código temporário de pareamento
+  // Modal de acesso de operador convidado via código temporário ou senha master
   let isOperatorModalOpen = $state(false);
+  let operatorAuthMode = $state<'code' | 'master'>('code');
+  let masterEnabled = $state(false);
+  let masterPasswordInput = $state('');
   let guestOperatorPin = $state('');
   let guestPinError = $state('');
   let showGuestPin = $state(false);
@@ -113,6 +121,11 @@
   onMount(() => {
     initAppTheme();
     void loadVolunteers();
+    void fetchAuthSession()
+      .then((sess) => {
+        masterEnabled = Boolean(sess.master_enabled);
+      })
+      .catch(() => {});
   });
 
   function handleSelectMember(member: TeamMember) {
@@ -158,6 +171,8 @@
 
   function openGuestOperatorModal() {
     isOperatorModalOpen = true;
+    operatorAuthMode = 'code';
+    masterPasswordInput = '';
     guestOperatorPin = '';
     guestPinError = '';
     showGuestPin = false;
@@ -166,6 +181,7 @@
 
   function closeGuestOperatorModal() {
     isOperatorModalOpen = false;
+    masterPasswordInput = '';
     guestOperatorPin = '';
     guestPinError = '';
     isVerifyingPin = false;
@@ -177,11 +193,18 @@
     isVerifyingPin = true;
     guestPinError = '';
 
-    const verification = await pairRemoteOperator(guestOperatorPin);
+    const verification =
+      operatorAuthMode === 'master'
+        ? await unlockWithMasterPassword(masterPasswordInput)
+        : await pairRemoteOperator(guestOperatorPin);
     isVerifyingPin = false;
 
     if (!verification.ok) {
-      guestPinError = verification.error || 'Código de pareamento inválido ou expirado.';
+      guestPinError =
+        verification.error ||
+        (operatorAuthMode === 'master'
+          ? 'Senha master incorreta.'
+          : 'Código de pareamento inválido ou expirado.');
       return;
     }
 
@@ -493,41 +516,105 @@
   onclose={closeGuestOperatorModal}
 >
   <form onsubmit={handleGuestOperatorLogin} class="p-4 space-y-4">
+    {#if masterEnabled}
+      <div class="grid grid-cols-2 gap-0 border border-border rounded-xl overflow-hidden" role="group" aria-label="Método de autenticação">
+        <button
+          type="button"
+          aria-pressed={operatorAuthMode === 'code'}
+          onclick={() => {
+            operatorAuthMode = 'code';
+            guestPinError = '';
+          }}
+          class="min-h-9 text-xs font-semibold cursor-pointer transition-colors {operatorAuthMode === 'code'
+            ? 'bg-emerald-700 text-white'
+            : 'bg-background text-muted-foreground hover:text-foreground'}"
+        >
+          Código (6 dígitos)
+        </button>
+        <button
+          type="button"
+          aria-pressed={operatorAuthMode === 'master'}
+          onclick={() => {
+            operatorAuthMode = 'master';
+            guestPinError = '';
+          }}
+          class="min-h-9 text-xs font-semibold border-l border-border cursor-pointer transition-colors {operatorAuthMode === 'master'
+            ? 'bg-emerald-700 text-white'
+            : 'bg-background text-muted-foreground hover:text-foreground'}"
+        >
+          Senha Master
+        </button>
+      </div>
+    {/if}
+
     <div class="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-600/35 dark:border-emerald-500/40 rounded-xl p-3">
       <ShieldCheck size={16} class="shrink-0" aria-hidden="true" />
-      <span>Código temporário exibido no compartilhamento da mesa técnica.</span>
+      <span>
+        {operatorAuthMode === 'master'
+          ? 'Entre usando a senha master configurada na mesa (sem precisar de QR code).'
+          : 'Código temporário exibido no compartilhamento da mesa técnica.'}
+      </span>
     </div>
 
     <div class="space-y-1.5">
-      <label for="guest-operator-pin" class="block text-xs font-semibold text-foreground">
-        Código de Pareamento (6 dígitos)
-      </label>
-      <div class="relative">
-        <input
-          id="guest-operator-pin"
-          data-autofocus
-          type={showGuestPin ? 'text' : 'password'}
-          inputmode="numeric"
-          maxlength="6"
-          value={guestOperatorPin}
-          oninput={(e) => (guestOperatorPin = e.currentTarget.value.replace(/\D/g, '').slice(0, 6))}
-          placeholder="Digite os 6 dígitos"
-          autocomplete="one-time-code"
-          class="w-full h-12 bg-background border border-border rounded-xl px-4 pr-12 text-center text-base sm:text-lg tracking-widest text-foreground font-mono placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <button
-          type="button"
-          onclick={() => (showGuestPin = !showGuestPin)}
-          aria-label={showGuestPin ? 'Ocultar código de pareamento' : 'Mostrar código de pareamento'}
-          class="h-10 w-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-        >
-          {#if showGuestPin}
-            <EyeOff size={18} aria-hidden="true" />
-          {:else}
-            <Eye size={18} aria-hidden="true" />
-          {/if}
-        </button>
-      </div>
+      {#if operatorAuthMode === 'master'}
+        <label for="guest-master-password" class="block text-xs font-semibold text-foreground">
+          Senha Master
+        </label>
+        <div class="relative">
+          <input
+            id="guest-master-password"
+            data-autofocus
+            type={showGuestPin ? 'text' : 'password'}
+            bind:value={masterPasswordInput}
+            placeholder="Digite a senha master"
+            autocomplete="current-password"
+            class="w-full h-12 bg-background border border-border rounded-xl px-4 pr-12 text-center text-base text-foreground placeholder:text-xs focus:outline-none focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <button
+            type="button"
+            onclick={() => (showGuestPin = !showGuestPin)}
+            aria-label={showGuestPin ? 'Ocultar senha master' : 'Mostrar senha master'}
+            class="h-10 w-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          >
+            {#if showGuestPin}
+              <EyeOff size={18} aria-hidden="true" />
+            {:else}
+              <Eye size={18} aria-hidden="true" />
+            {/if}
+          </button>
+        </div>
+      {:else}
+        <label for="guest-operator-pin" class="block text-xs font-semibold text-foreground">
+          Código de Pareamento (6 dígitos)
+        </label>
+        <div class="relative">
+          <input
+            id="guest-operator-pin"
+            data-autofocus
+            type={showGuestPin ? 'text' : 'password'}
+            inputmode="numeric"
+            maxlength="6"
+            value={guestOperatorPin}
+            oninput={(e) => (guestOperatorPin = e.currentTarget.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="Digite os 6 dígitos"
+            autocomplete="one-time-code"
+            class="w-full h-12 bg-background border border-border rounded-xl px-4 pr-12 text-center text-base sm:text-lg tracking-widest text-foreground font-mono placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <button
+            type="button"
+            onclick={() => (showGuestPin = !showGuestPin)}
+            aria-label={showGuestPin ? 'Ocultar código de pareamento' : 'Mostrar código de pareamento'}
+            class="h-10 w-10 rounded-lg absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          >
+            {#if showGuestPin}
+              <EyeOff size={18} aria-hidden="true" />
+            {:else}
+              <Eye size={18} aria-hidden="true" />
+            {/if}
+          </button>
+        </div>
+      {/if}
 
       {#if guestPinError}
         <p
@@ -557,7 +644,7 @@
         {#if isVerifyingPin}
           <Loader2 size={15} class="animate-spin" aria-hidden="true" />
         {/if}
-        <span>Parear e Acessar</span>
+        <span>{operatorAuthMode === 'master' ? 'Desbloquear' : 'Parear e Acessar'}</span>
       </button>
     </div>
   </form>

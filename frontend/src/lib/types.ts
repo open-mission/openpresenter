@@ -17,6 +17,8 @@ export interface ScheduleEvent {
   time: string;
   title: string;
   details?: string;
+  /** Imagem de convite/arte exibida em tela cheia apenas no Public (mantém texto no Stage) */
+  publicImageUrl?: string;
 }
 
 export interface Slide {
@@ -44,6 +46,7 @@ export interface MediaItem {
   align_v?: 'top' | 'center' | 'bottom';
   lower_image_url?: string;
   audio_url?: string;
+  section_color?: string;
 }
 
 export interface MediaSubfolder {
@@ -375,6 +378,9 @@ export interface PublicDisplaySettings {
 
   // Áudio na Tela Pública
   audio_show_waveform_on_public?: boolean;
+
+  // Fonte principal das apresentações (Tela Pública / Preview)
+  presentation_font_family?: string;
 }
 
 export type ImageDisplayMode = 'fullscreen' | 'lower_third' | 'hide';
@@ -586,7 +592,16 @@ export interface AuthSessionResponse {
   role: AuthSessionRole;
   local_admin?: boolean;
   panel_enabled?: boolean;
+  master_enabled?: boolean;
+  trusted_device?: boolean;
   member_id: string | null;
+}
+
+export interface TrustedDeviceSummary {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface RemoteAuthSession {

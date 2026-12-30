@@ -84,11 +84,11 @@
 
   <!-- Sub-navegação do Monitor de Palco -->
   <div
-    class="p-1 bg-muted/50 rounded-xl border border-border grid grid-cols-2 sm:grid-cols-4 gap-1"
+    class="p-0 bg-muted/40 rounded-none border border-border grid grid-cols-2 sm:grid-cols-4 gap-0"
     role="tablist"
     aria-label="Subseções do Monitor de Palco"
   >
-    {#each stageTabs as sec}
+    {#each stageTabs as sec, i}
       {@const Icon = sec.icon}
       {@const active = stageSection === sec.id}
       <button
@@ -96,9 +96,9 @@
         role="tab"
         aria-selected={active}
         onclick={() => (stageSection = sec.id)}
-        class="min-h-8 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {active
-          ? 'bg-primary text-primary-foreground shadow-xs'
-          : 'text-muted-foreground hover:text-foreground hover:bg-background/60'}"
+        class="min-h-9 flex items-center justify-center gap-1.5 py-2 px-3 rounded-none text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {i > 0 ? 'sm:border-l border-border' : ''} {active
+          ? 'bg-primary text-primary-foreground'
+          : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'}"
       >
         <Icon size={13} />
         <span>{sec.label}</span>
@@ -135,8 +135,8 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="p-0 rounded-none border border-border bg-card overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 border-b border-border">
           <div>
             <h4 class="text-xs font-semibold text-foreground flex items-center gap-2">
               <Sliders size={14} class="text-primary" />
@@ -162,7 +162,7 @@
           </Button>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
           <div class="p-3 rounded-lg border border-border bg-background/70 flex items-center justify-between gap-2">
             <div>
               <label for="stage-cur-text-color" class="text-xs font-semibold text-foreground block">
@@ -269,8 +269,8 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="p-0 rounded-none border border-border bg-card overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 border-b border-border">
           <div>
             <h4 class="text-xs font-semibold text-foreground flex items-center gap-2">
               <Sliders size={14} class="text-primary" />
@@ -294,7 +294,7 @@
           </Button>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
           <div class="p-3 rounded-lg border border-border bg-background/70 flex items-center justify-between gap-2">
             <div>
               <label for="stage-scripture-text-color" class="text-xs font-semibold text-foreground block">
@@ -656,12 +656,12 @@
       </div>
 
       <!-- Cores do Timer e Relógio -->
-      <div class="p-3.5 rounded-xl border border-border bg-card space-y-3">
-        <h4 class="text-xs font-semibold text-foreground flex items-center gap-2">
+      <div class="p-0 rounded-none border border-border bg-card overflow-hidden">
+        <h4 class="text-xs font-semibold text-foreground flex items-center gap-2 px-3.5 py-3 border-b border-border">
           <Clock size={14} class="text-primary" />
           Cores do Relógio e Cronômetro
         </h4>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
           <div class="p-3 rounded-lg border border-border bg-background/70 flex items-center justify-between gap-2">
             <div>
               <label for="stage-timer-color" class="text-xs font-semibold text-foreground block">

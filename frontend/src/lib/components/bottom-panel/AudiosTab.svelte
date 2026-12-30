@@ -168,11 +168,11 @@
     notifySuccess('Item Adicionado', `"${audio.name}" adicionado à setlist.`);
   }
 
-  async function handleAudioFilesSelected(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return;
+  let isDraggingFiles = $state(false);
+  let dragDepth = 0;
 
+  async function uploadAudioFiles(files: File[]) {
+    if (files.length === 0) return;
     isUploadingAudio = true;
     let uploaded = 0;
     try {
@@ -193,12 +193,76 @@
       notifyError('Erro no Upload', err?.message || 'Falha ao salvar arquivo de áudio.');
     } finally {
       isUploadingAudio = false;
+    }
+  }
+
+  async function handleAudioFilesSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = Array.from(input.files || []);
+    try {
+      await uploadAudioFiles(files);
+    } finally {
       input.value = '';
     }
   }
+
+  function handleAudiosDragEnter(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    isDraggingFiles = true;
+  }
+
+  function handleAudiosDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleAudiosDragLeave(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) isDraggingFiles = false;
+  }
+
+  function handleAudiosDrop(e: DragEvent) {
+    if (!e.dataTransfer?.files?.length) {
+      dragDepth = 0;
+      isDraggingFiles = false;
+      return;
+    }
+    e.preventDefault();
+    dragDepth = 0;
+    isDraggingFiles = false;
+    const files = Array.from(e.dataTransfer.files).filter(
+      (f) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac|aac|opus)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      notifyError('Arquivo não suportado', 'Solte apenas arquivos de áudio nesta aba.');
+      return;
+    }
+    void uploadAudioFiles(files);
+  }
 </script>
 
-<div role="tabpanel" id="panel-audios" aria-labelledby="tab-audios" class="flex-1 flex flex-col overflow-hidden gap-2">
+<div
+  role="tabpanel"
+  id="panel-audios"
+  aria-labelledby="tab-audios"
+  tabindex="-1"
+  class="flex-1 flex flex-col overflow-hidden gap-2 relative"
+  ondragenter={handleAudiosDragEnter}
+  ondragover={handleAudiosDragOver}
+  ondragleave={handleAudiosDragLeave}
+  ondrop={handleAudiosDrop}
+>
+  {#if isDraggingFiles}
+    <div class="absolute inset-0 z-30 border-2 border-dashed border-indigo-500 bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none">
+      <Upload size={24} class="text-indigo-500" />
+      <span class="text-xs font-bold text-foreground">Solte os áudios para importar</span>
+      <span class="text-[11px] text-muted-foreground">Formatos: MP3, WAV, OGG, M4A, FLAC</span>
+    </div>
+  {/if}
   <h2 class="sr-only">Biblioteca de Áudios e Reprodutor</h2>
 
   <!-- Player Bar Global (Sincronizado com audioPlayer.ts) -->
@@ -461,12 +525,12 @@
         {/if}
       </div>
     {:else}
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-0">
         {#each filteredAudios as aud (aud.id)}
           {@const isThisSelected = isTrackActive(aud)}
           {@const isThisPlaying = isThisSelected && $isAudioPlayingStore}
           <article
-            class="p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2.5 group {isThisSelected ? 'border-indigo-500 bg-indigo-500/10' : 'border-border bg-card hover:bg-muted/50'}"
+            class="p-2.5 rounded-none border transition-colors flex items-center justify-between gap-2.5 group relative {isThisSelected ? 'z-10 border-indigo-500 bg-indigo-500/10' : 'border-border bg-card hover:bg-muted/50'}"
           >
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <button

@@ -1,6 +1,6 @@
 import type { MediaItem, Slide } from '$lib/types';
 import { focusInitialElement, trapTabKey } from '../focusTrap';
-import { QUICK_ITEM_CONFIG } from './defaults';
+import { DEFAULT_SECTION_COLOR, QUICK_ITEM_CONFIG, resolveSectionColor } from './defaults';
 import type { QuickItemCallbacks, QuickItemMode, QuickItemModeConfig } from './types';
 
 export class QuickItemController {
@@ -14,6 +14,7 @@ export class QuickItemController {
   isMaximized = $state(false);
   title = $state('');
   content = $state('');
+  sectionColor = $state(DEFAULT_SECTION_COLOR);
   initialItem = $state<MediaItem | null>(null);
   isDiscardOpen = $state(false);
 
@@ -47,6 +48,7 @@ export class QuickItemController {
     return JSON.stringify({
       title: this.title.trim(),
       content: this.content.trim(),
+      sectionColor: this.sectionColor,
     });
   }
 
@@ -64,10 +66,12 @@ export class QuickItemController {
         this.initialItem = item;
         this.title = item.title;
         this.content = item.slides.map((s) => s.content).join('\n\n');
+        this.sectionColor = resolveSectionColor(item.section_color);
       } else {
         this.initialItem = null;
         this.title = '';
         this.content = '';
+        this.sectionColor = DEFAULT_SECTION_COLOR;
       }
 
       this.#initialSnapshot = this.getFormSnapshot();
@@ -135,6 +139,7 @@ export class QuickItemController {
       artist_or_ref: this.config.kindLabel,
       kind: this.mode,
       slides,
+      section_color: this.mode === 'header' ? this.sectionColor : undefined,
     };
   }
 

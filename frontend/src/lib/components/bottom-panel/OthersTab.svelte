@@ -549,14 +549,14 @@
     {@const badge = getItemKindBadge(item.kind)}
     {@const isSelected = viewingCustomItem?.id === item.id}
     <article
-      class="rounded-lg border transition-all flex flex-col justify-between group {isSelected ? 'ring-1 ring-primary border-primary bg-primary/10 shadow-xs' : 'border-border bg-card hover:bg-muted/40'}"
+      class="rounded-none border transition-colors flex flex-col justify-between group relative {isSelected ? 'z-10 border-primary bg-primary/10' : 'border-border bg-card hover:bg-muted/40'}"
     >
       <button
         type="button"
         onclick={() => (viewingCustomItem = item)}
         ondblclick={() => onpresentitem?.(item, 0)}
         oncontextmenu={(e) => handleOtherItemContextMenu(e, item)}
-        class="p-2.5 pb-1.5 text-left flex-1 cursor-pointer rounded-t-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+        class="p-2.5 pb-1.5 text-left flex-1 cursor-pointer rounded-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
       >
         <div class="flex items-center justify-between gap-1.5 mb-1">
           <h3 class="text-xs font-bold text-foreground truncate">{item.title}</h3>
@@ -709,7 +709,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="flex-1 overflow-y-auto py-3 pr-1 min-h-0" oncontextmenu={handleOtherEmptyContextMenu}>
           {#if viewingCustomItem.slides.length > 0}
-            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-0">
               {#each viewingCustomItem.slides as slide, idx (slide.id || idx)}
                 <article
                   oncontextmenu={(e) => viewingCustomItem && handleOtherSlideContextMenu(e, viewingCustomItem, slide, idx)}
@@ -835,7 +835,7 @@
             </div>
           </div>
         {:else}
-          <div class="grid grid-cols-[repeat(auto-fill,minmax(265px,1fr))] gap-2.5">
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(265px,1fr))] gap-0">
             {#each filteredCustomItems as item (item.id)}
               {@render otherItemCard(item)}
             {/each}

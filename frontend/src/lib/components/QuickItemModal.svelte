@@ -69,9 +69,11 @@
         isMaximized={controller.isMaximized}
         title={controller.title}
         content={controller.content}
+        sectionColor={controller.sectionColor}
         slideCount={controller.slideCount}
         onupdatetitle={(val) => (controller.title = val)}
         onupdatecontent={(val) => (controller.content = val)}
+        onupdatesectioncolor={(val) => (controller.sectionColor = val)}
       />
 
       <!-- Rodapé -->

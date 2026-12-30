@@ -508,7 +508,7 @@
   <h2 class="sr-only">Catálogo de Músicas</h2>
 
   <!-- Barra de Ações da Aba Músicas -->
-  <div class="flex items-center justify-between gap-2 mb-2 shrink-0 flex-wrap">
+  <div class="flex items-center justify-between gap-2 mb-2 px-2 shrink-0 flex-wrap">
     <div class="relative flex-1 min-w-[200px] max-w-md">
       <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
       <input
@@ -611,14 +611,14 @@
   {/if}
 
   {#if songTags.length > 0}
-    <div class="flex items-center gap-1.5 mb-2 overflow-x-auto pb-1 text-xs shrink-0 select-none">
+    <div class="flex items-center gap-1.5 mb-2 px-2 overflow-x-auto pb-1 text-xs shrink-0 select-none">
       <span class="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider mr-1 flex items-center gap-1 shrink-0">
         <Tag size={11} /> Tags:
       </span>
       <button
         type="button"
         onclick={() => selectSongTag(null)}
-        class="min-h-[26px] px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0 {selectedSongTag === null ? 'bg-primary text-primary-foreground font-bold shadow-xs' : 'bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground'}"
+        class="min-h-[26px] px-2.5 py-0.5 rounded-none text-[11px] font-medium transition-colors cursor-pointer shrink-0 {selectedSongTag === null ? 'bg-primary text-primary-foreground font-bold shadow-xs' : 'bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground'}"
       >
         Todas
       </button>
@@ -626,7 +626,7 @@
         <button
           type="button"
           onclick={() => selectSongTag(tag)}
-          class="min-h-[26px] px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-0.5 shrink-0 {selectedSongTag === tag ? 'bg-primary text-primary-foreground font-bold shadow-xs' : 'bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground'}"
+          class="min-h-[26px] px-2.5 py-0.5 rounded-none text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-0.5 shrink-0 {selectedSongTag === tag ? 'bg-primary text-primary-foreground font-bold shadow-xs' : 'bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground'}"
         >
           <span>#{tag}</span>
         </button>
@@ -636,13 +636,13 @@
 
   {#snippet songCard(song: SongSummary)}
     <article
-      class="rounded-lg border border-border bg-card hover:bg-muted/35 transition-all flex flex-col justify-between group {viewingSong?.id === song.id ? 'ring-1 ring-primary border-primary bg-primary/10' : ''}"
+      class="rounded-none border border-border bg-card hover:bg-muted/35 transition-colors flex flex-col justify-between group relative {viewingSong?.id === song.id ? 'z-10 border-primary bg-primary/10' : ''}"
     >
       <button
         type="button"
         onclick={() => handleViewSongLyrics(song.id)}
         oncontextmenu={(e) => handleSongContextMenu(e, song)}
-        class="p-2.5 pb-1.5 text-left flex-1 cursor-pointer rounded-t-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+        class="p-2.5 pb-1.5 text-left flex-1 cursor-pointer rounded-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
       >
         <div class="flex items-center justify-between gap-1 mb-1">
           <h3 class="text-xs font-bold text-foreground truncate">{song.title}</h3>
@@ -728,9 +728,9 @@
           }
         }}
         oncontextmenu={(e) => viewingSong && handleViewingSongSheetContextMenu(e, viewingSong)}
-        class="flex-1 min-w-0 border border-border bg-card rounded-xl flex flex-col p-3.5 h-full overflow-hidden shadow-md animate-in slide-in-from-right duration-150"
+        class="flex-1 min-w-0 border-0 bg-card rounded-none flex flex-col p-0 h-full overflow-hidden animate-in slide-in-from-right duration-150"
       >
-        <div class="flex items-center justify-between pb-2.5 border-b border-border shrink-0 gap-2 flex-wrap">
+        <div class="flex items-center justify-between px-3 py-2 border-b border-border shrink-0 gap-2 flex-wrap">
           <div class="min-w-0 mr-2">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="text-sm font-bold text-foreground truncate">{viewingSong.title}</h3>
@@ -808,18 +808,18 @@
           </div>
         </div>
 
-        <div class="flex-1 overflow-y-auto py-3 pr-1 min-h-0">
+        <div class="flex-1 overflow-y-auto p-0 min-h-0">
           {#if isLoadingLyrics}
             <div class="h-32 flex items-center justify-center text-xs text-muted-foreground">
               Carregando letra...
             </div>
           {:else if viewingSongSlides.length > 0}
-            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-0">
               {#each viewingSongSlides as slide, idx (slide.id || idx)}
                 {@const color = getSectionColor(slide.label)}
                 <article
                   oncontextmenu={(e) => viewingSong && handleViewingSongSlideContextMenu(e, viewingSong, slide, idx)}
-                  class="rounded-xl border border-border bg-card overflow-hidden flex flex-col shadow-xs transition-all hover:border-primary/50"
+                  class="rounded-none border border-border bg-card overflow-hidden flex flex-col transition-colors hover:border-primary/50 hover:z-10 relative"
                 >
                   <div class="px-2.5 py-1.5 bg-muted/50 border-b border-border flex items-center justify-between text-[11px] gap-1">
                     <span class="uppercase font-bold text-primary flex items-center gap-1.5 truncate">
@@ -895,7 +895,7 @@
             {/if}
           </div>
         {:else}
-          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-0">
             {#each songs as song (song.id)}
               {@render songCard(song)}
             {/each}

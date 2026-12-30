@@ -6,6 +6,39 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+### Adicionado
+- **Fontes 100% offline (aba Fontes e Configurações → Fontes & Provedores):**
+  - Nova aba **Fontes** no painel inferior com sub-abas **Instaladas** e **Google Fonts**, busca, filtro por categoria, texto de prévia editável, selo **Offline** e aplicação imediata nas apresentações (`PublicView` e `PublicPreviewBox`).
+  - Importação de arquivos locais `.ttf`, `.otf`, `.woff` e `.woff2` por drag-and-drop ou botão (`POST /api/media/fonts/upload`), servidos localmente via `/api/media/files/fonts/`.
+  - Download e instalação offline de qualquer fonte do Google Fonts (`POST /api/media/fonts/install-google`), salvando os `.woff2` e gerando CSS local sem depender de CDN durante o culto.
+  - Remoção de fontes instaladas com limpeza dos arquivos locais (`DELETE /api/media/fonts/{filename}`).
+  - Nova seção **Fontes & Provedores** nas Configurações com gerenciamento de fontes instaladas e base preparada para provedores futuros (`Bunny Fonts` e `Fontshare`).
+- **Aparelhos Seguros e Senha Master do Controle Remoto:**
+  - Cadastro de **Aparelhos Seguros** em **Configurações → Acesso em rede** com QR code e link de ativação única (`/remote?device=<token>`), gravando cookie persistente (`op_trusted_device`, 1 ano, `HttpOnly; SameSite=Strict`) para abrir o `/remote` sem pedir QR code ou PIN mesmo após reiniciar o servidor.
+  - Revogação instantânea de aparelhos seguros (`DELETE /api/auth/trusted-devices/{id}`) e listagem com último uso (`GET /api/auth/trusted-devices`).
+  - **Senha Master** do controle remoto (`POST /api/auth/master-password` e `POST /api/auth/master`) armazenada com `PBKDF2_HMAC_SHA256` (600.000 iterações + salt aleatório), permitindo desbloquear o controle ao vivo longe do computador tanto no `RemoteLogin` quanto no modal de pareamento.
+  - Restauração de backup limpa automaticamente `remote_master_password` e `trusted_remote_devices`.
+- **Cores personalizadas para cabeçalhos de seção na setlist (`section_color`):** definição na criação/edição e pelo menu de contexto com botão direito, refletida no fundo/borda da sidebar e no modo Fluxo.
+- **Temas da interface com miniaturas:** 12 presets inspirados em editores (`Dracula`, `Cobalt2`, `Tokyo Night`, `Catppuccin Mocha`, `One Dark`, `Nord`, `Gruvbox Dark`, `Monokai`, `Solarized Dark`, `GitHub Dark`, `GitHub Light`, `Solarized Light`) e presets shadcn com persistência local.
+- **Upload por arrastar e soltar (drag-and-drop)** nas abas **Imagens**, **Áudios**, **Vídeos**, **Fundos & Gradientes**, **Fontes** e na arte de convite da Agenda.
+- **Arte/convite na Agenda** (exibição em tela cheia apenas no Public mantendo texto no Stage), seleção via biblioteca (`ImageSelectorModal`), prévia dupla `Ambos | Public | Stage` e tiras de miniaturas arrastáveis.
+- **Fundo configurável no Editor de Cronômetro**, persistido em `lower_image_url` e exibido ao vivo no Public e no preview.
+
+### Alterado
+- **Interface flat e em grid (Bento, `rounded-none`, `gap-0`)** em toda a mesa de controle: grades de slides, setlist, cabeçalho de ações, painéis de mídia, barra de saídas, paleta de comandos, telemetria de sistema, configurações (abrindo maximizada), editor de agenda e editor de cronômetro (abrindo maximizados).
+- **Cabeçalhos de seção colapsáveis na setlist** com borda lateral suave indicando itens pertencentes à seção e modo Fluxo responsivo com alternância única de expandir/recolher.
+- **Controles de transporte compactos** apenas com ícones e exibição condicional no modo Fluxo quando há apresentação ao vivo.
+- **Seleção de imagens** passou a exigir clique duplo ou botão **Apresentar** (clique único apenas seleciona).
+- **Versões da Bíblia** exibidas por sigla no seletor para evitar quebra de texto.
+
+### Corrigido
+- **Preview do Monitor de Palco (`StagePreviewBox`) alinhado 1:1 com o `StageView`:** canvas virtual `1280×720` sem redução artificial (`* 0.5`), exibição de cronômetro em tela cheia quando `kind === 'timer'`, agenda com badges em pílula e `autoScale` em múltiplas linhas, rodapé sem corte de data e indicador de tempo excedido (`-MM:SS` + `Tempo Excedido`).
+- **Previsão de fundos no Editor de Cronômetro:** corrigida aplicação da propriedade `background:` para exibir gradientes estáticos, mesh e animados corretamente.
+- **Cores de borda no Tailwind CSS v4:** reset movido para `@layer base` para não sobrescrever utilitários `border-*`.
+- **Upload de arte de convite na Agenda** ajustado para usar `uploadImage` + `readFileAsBase64` e `ImageSelectorModal` com as props corretas.
+
 ## [0.6.7] - 2026-12-18
 
 ### Como acessar a mesa em outro computador

@@ -1,6 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { Check } from 'lucide-svelte';
   import { cn } from '$lib/utils';
+
+  export interface MenuColorSwatch {
+    id: string;
+    label: string;
+    hex: string;
+    active?: boolean;
+    onclick: () => void;
+  }
 
   export interface MenuItem {
     id: string;
@@ -10,6 +19,7 @@
     destructive?: boolean;
     disabled?: boolean;
     divider?: boolean;
+    colorSwatches?: MenuColorSwatch[];
     onclick?: () => void;
   }
 
@@ -66,7 +76,9 @@
   function handleMenuKeydown(e: KeyboardEvent) {
     if (!open || !menuElement) return;
     const enabledItems = Array.from(
-      menuElement.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+      menuElement.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)'
+      )
     );
     if (e.key === 'Tab') {
       // Fecha o menu e devolve o foco ao gatilho. O Tab padrão continua a
@@ -135,6 +147,38 @@
     {#each items as item (item.id)}
       {#if item.divider}
         <div role="separator" class="h-[1px] bg-border my-1 mx-1"></div>
+      {:else if item.colorSwatches && item.colorSwatches.length > 0}
+        <div class="px-2.5 py-1.5 space-y-1.5" role="group" aria-label={item.label || 'Cor'}>
+          {#if item.label}
+            <span class="text-[11px] font-semibold text-muted-foreground block">
+              {item.label}
+            </span>
+          {/if}
+          <div class="flex items-center flex-wrap gap-1.5">
+            {#each item.colorSwatches as swatch (swatch.id)}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-label={`Definir cor ${swatch.label}`}
+                aria-checked={!!swatch.active}
+                title={swatch.label}
+                style={`background-color: ${swatch.hex}`}
+                onclick={() => {
+                  swatch.onclick();
+                  closeMenu();
+                }}
+                class={cn(
+                  'w-6 h-6 rounded-md flex items-center justify-center cursor-pointer transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-popover focus-visible:ring-ring',
+                  swatch.active && 'ring-2 ring-offset-1 ring-offset-popover ring-foreground'
+                )}
+              >
+                {#if swatch.active}
+                  <Check size={12} class="text-white drop-shadow-xs" aria-hidden="true" />
+                {/if}
+              </button>
+            {/each}
+          </div>
+        </div>
       {:else}
         <button
           type="button"

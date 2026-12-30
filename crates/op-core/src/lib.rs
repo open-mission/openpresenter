@@ -458,6 +458,7 @@ impl Song {
             align_v: None,
             lower_image_url: None,
             audio_url: self.audio_url,
+            section_color: None,
         }
     }
 }
@@ -668,6 +669,8 @@ pub struct MediaItem {
     pub lower_image_url: Option<String>,
     #[serde(default)]
     pub audio_url: Option<String>,
+    #[serde(default)]
+    pub section_color: Option<String>,
 }
 
 /// Sub-pasta descoberta no sistema de arquivos local.
@@ -1240,6 +1243,7 @@ mod tests {
             align_v: None,
             lower_image_url: None,
             audio_url: None,
+            section_color: None,
         };
 
         let json = serde_json::to_string(&media).expect("serializes");
@@ -1267,6 +1271,7 @@ mod tests {
             align_v: None,
             lower_image_url: None,
             audio_url: None,
+            section_color: None,
         };
         let sched_json = serde_json::to_string(&schedule).expect("serializes");
         assert!(sched_json.contains(r#""kind":"schedule""#));
@@ -1293,6 +1298,7 @@ mod tests {
             align_v: None,
             lower_image_url: Some("/media/banner-lower.png".into()),
             audio_url: None,
+            section_color: None,
         };
 
         let json = serde_json::to_string(&media).expect("serializes");

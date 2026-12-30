@@ -599,6 +599,9 @@ pub fn create_routes(state: AppState) -> Router {
         .route("/api/media/videos/upload", post(upload_video))
         .route("/api/media/audios", get(list_audios))
         .route("/api/media/audios/upload", post(upload_audio))
+        .route("/api/media/fonts/upload", post(upload_font))
+        .route("/api/media/fonts/install-google", post(install_google_font))
+        .route("/api/media/fonts/{filename}", delete(delete_font))
         .route("/api/media/upload", post(upload_media))
         .route("/api/media/external-file", get(serve_external_file))
         .route("/api/media/files/{*subpath}", get(serve_media_file))
@@ -2014,6 +2017,254 @@ async fn upload_media(
     }))
 }
 
+#[derive(Deserialize)]
+struct InstallGoogleFontPayload {
+    family: String,
+    weights: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct FontUploadResponse {
+    url: String,
+    filename: String,
+    format: String,
+}
+
+#[derive(Serialize)]
+struct InstallGoogleFontResponse {
+    css_url: String,
+    files: Vec<String>,
+    offline: bool,
+}
+
+fn sanitize_font_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+async fn upload_font(
+    Json(payload): Json<UploadMediaPayload>,
+) -> Result<Json<FontUploadResponse>, (StatusCode, String)> {
+    let raw_name = std::path::Path::new(&payload.filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("font.ttf");
+
+    let ext = std::path::Path::new(raw_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+
+    let format = match ext.as_str() {
+        "woff2" => "woff2",
+        "woff" => "woff",
+        "ttf" => "truetype",
+        "otf" => "opentype",
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Formato de fonte inválido. Use .woff2, .woff, .ttf ou .otf.".into(),
+            ));
+        }
+    };
+
+    let bytes = decode_base64(&payload.content_base64)
+        .ok_or((StatusCode::BAD_REQUEST, "Base64 inválido".into()))?;
+
+    let media_dir = crate::session::resolve_media_dir()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let fonts_dir = media_dir.join("fonts");
+    tokio::fs::create_dir_all(&fonts_dir)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let sanitized_name: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    let target_path = fonts_dir.join(&sanitized_name);
+    tokio::fs::write(&target_path, bytes)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(FontUploadResponse {
+        url: format!("/api/media/files/fonts/{sanitized_name}"),
+        filename: sanitized_name,
+        format: format.to_string(),
+    }))
+}
+
+async fn install_google_font(
+    Json(payload): Json<InstallGoogleFontPayload>,
+) -> Result<Json<InstallGoogleFontResponse>, (StatusCode, String)> {
+    let family = payload.family.trim();
+    if family.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Nome da fonte obrigatório".into()));
+    }
+    let slug = sanitize_font_slug(family);
+    if slug.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Nome da fonte inválido".into()));
+    }
+
+    let weights = payload
+        .weights
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| vec!["400".into(), "600".into(), "700".into(), "900".into()]);
+
+    let encoded_family = family.replace(' ', "+");
+    let css_api_url = format!(
+        "https://fonts.googleapis.com/css2?family={encoded_family}:wght@{}&display=swap",
+        weights.join(";")
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let css_text = client
+        .get(&css_api_url)
+        .header(
+            reqwest::header::USER_AGENT,
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        )
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Não foi possível baixar do Google Fonts: {e}"),
+            )
+        })?
+        .error_for_status()
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Fonte não encontrada no Google Fonts: {e}"),
+            )
+        })?
+        .text()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let media_dir = crate::session::resolve_media_dir()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let fonts_dir = media_dir.join("fonts");
+    tokio::fs::create_dir_all(&fonts_dir)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let mut local_css = css_text.clone();
+    let mut downloaded_files = Vec::new();
+    let mut url_idx: usize = 0;
+
+    // Substitui cada URL remota de fonts.gstatic.com por um arquivo salvo localmente em <media_dir>/fonts/
+    let mut search_from = 0;
+    while let Some(pos) = local_css[search_from..].find("https://fonts.gstatic.com/") {
+        let start = search_from + pos;
+        let end = local_css[start..]
+            .find(')')
+            .map(|r| start + r)
+            .unwrap_or(local_css.len());
+        let remote_url = local_css[start..end].trim_matches(['\'', '"']).to_string();
+
+        let ext = if remote_url.ends_with(".woff2") {
+            "woff2"
+        } else if remote_url.ends_with(".woff") {
+            "woff"
+        } else if remote_url.ends_with(".ttf") {
+            "ttf"
+        } else {
+            "woff2"
+        };
+
+        let file_name = format!("{slug}-{url_idx}.{ext}");
+        let file_path = fonts_dir.join(&file_name);
+
+        let bytes = client
+            .get(&remote_url)
+            .send()
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    format!("Erro ao baixar fonte: {e}"),
+                )
+            })?
+            .error_for_status()
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    format!("Erro HTTP ao baixar fonte: {e}"),
+                )
+            })?
+            .bytes()
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+        tokio::fs::write(&file_path, &bytes)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+        let local_url = format!("/api/media/files/fonts/{file_name}");
+        local_css.replace_range(start..end, &local_url);
+        search_from = start + local_url.len();
+        downloaded_files.push(file_name);
+        url_idx += 1;
+    }
+
+    let css_filename = format!("{slug}.css");
+    let css_path = fonts_dir.join(&css_filename);
+    tokio::fs::write(&css_path, local_css)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(InstallGoogleFontResponse {
+        css_url: format!("/api/media/files/fonts/{css_filename}"),
+        files: downloaded_files,
+        offline: true,
+    }))
+}
+
+async fn delete_font(
+    State(state): State<AppState>,
+    Path(filename): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let clean_name = std::path::Path::new(&filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or((StatusCode::BAD_REQUEST, "Nome de arquivo inválido".into()))?;
+
+    if clean_name != filename || clean_name.is_empty() || clean_name.contains("..") {
+        return Err((StatusCode::BAD_REQUEST, "Nome de arquivo inválido".into()));
+    }
+
+    let fonts_dir = state.resolve_media_dir().join("fonts");
+    let target = fonts_dir.join(clean_name);
+    if target.exists() {
+        let _ = tokio::fs::remove_file(&target).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn delete_wallpaper(
     State(state): State<AppState>,
     Path(filename): Path<String>,
@@ -2152,7 +2403,7 @@ async fn serve_media_file(
         }
     };
 
-    // Suporta resolução direta ou sob subpastas conhecidas (wallpapers, images, videos, audios, church_brand)
+    // Suporta resolução direta ou sob subpastas conhecidas (wallpapers, images, videos, audios, church_brand, fonts)
     let candidates = [
         media_dir.join(&subpath),
         media_dir.join("wallpapers").join(&subpath),
@@ -2160,6 +2411,7 @@ async fn serve_media_file(
         media_dir.join("videos").join(&subpath),
         media_dir.join("audios").join(&subpath),
         media_dir.join("church_brand").join(&subpath),
+        media_dir.join("fonts").join(&subpath),
     ];
 
     let found_path = candidates

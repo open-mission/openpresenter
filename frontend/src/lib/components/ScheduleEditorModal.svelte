@@ -34,6 +34,7 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
+    data-flat-dialog="true"
     class="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm animate-in fade-in duration-150 {controller.isMaximized
       ? 'p-0'
       : 'p-3 sm:p-5'}"
@@ -45,7 +46,7 @@
       bind:this={controller.dialogEl}
       class="{controller.isMaximized
         ? 'w-full h-full max-w-none max-h-none rounded-none border-0'
-        : 'w-full max-w-4xl max-h-[92vh] rounded-2xl border border-border'} bg-card shadow-2xl flex flex-col overflow-hidden text-foreground transition-all duration-150"
+        : 'w-full max-w-6xl max-h-[92vh] rounded-none border border-border'} bg-card shadow-2xl flex flex-col overflow-hidden text-foreground transition-all duration-150"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => controller.handleDialogKeydown(e)}
       role="dialog"
@@ -99,6 +100,7 @@
             onselect={(idx) => controller.selectEvent(idx)}
             onmoveup={(idx) => controller.moveEvent(idx, 'up')}
             onmovedown={(idx) => controller.moveEvent(idx, 'down')}
+            onreorder={(from, to) => controller.reorderEvent(from, to)}
             onremove={(idx) => controller.removeEvent(idx)}
           />
         </div>

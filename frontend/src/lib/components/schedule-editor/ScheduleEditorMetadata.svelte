@@ -7,10 +7,10 @@
   let { title = $bindable(''), artistOrRef = $bindable('') }: Props = $props();
 
   const fieldClass =
-    'w-full px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/40 transition-colors';
+    'w-full px-3 py-1.5 rounded-none bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/40 transition-colors';
 </script>
 
-<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-card border border-border shadow-xs">
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-0 border-0 bg-transparent">
   <div class="sm:col-span-2 space-y-1">
     <label
       for="sched-title"

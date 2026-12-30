@@ -1351,6 +1351,7 @@ mod tests {
             align_h: None,
             lower_image_url: None,
             audio_url: None,
+            section_color: None,
         };
         state.add_media_item(timer_item).await.unwrap();
 
@@ -2019,6 +2020,7 @@ mod tests {
             align_v: None,
             lower_image_url: None,
             audio_url: None,
+            section_color: None,
         };
         state.add_media_item(item).await.unwrap();
         assert_eq!(state.media_items.read().await.len(), initial_len + 1);
@@ -2106,7 +2108,7 @@ mod tests {
         {
             let mut st = state.updater.write().await;
             st.stage = crate::updater::UpdateStage::ReadyToRestart {
-                new_version: "0.6.7".into(),
+                new_version: "0.7.0".into(),
             };
         }
 
@@ -2125,7 +2127,7 @@ mod tests {
             .unwrap();
         let status_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status_json["stage"]["type"], "ReadyToRestart");
-        assert_eq!(status_json["stage"]["new_version"], "0.6.7");
+        assert_eq!(status_json["stage"]["new_version"], "0.7.0");
     }
 
     #[tokio::test]

@@ -1,4 +1,5 @@
 mod credentials;
+pub use credentials::TrustedDeviceRecord;
 mod setlists;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -193,9 +194,17 @@ impl Database {
         let migrations = Self::migrations_for(&src)?;
         migrations.to_latest(&mut src).map_err(DbError::Migration)?;
 
-        // Uma restauração não deve reativar o PIN administrativo de outra instalação.
+        // Uma restauração não deve reativar o PIN administrativo, senha master ou aparelhos seguros de outra instalação.
         src.execute("DELETE FROM network_admin", [])
             .map_err(DbError::Write)?;
+        src.execute(
+            "DELETE FROM app_settings WHERE key IN (?1, ?2)",
+            [
+                credentials::MASTER_PASSWORD_SETTING_KEY,
+                credentials::TRUSTED_DEVICES_SETTING_KEY,
+            ],
+        )
+        .map_err(DbError::Write)?;
 
         // 4. Transfere os dados para a conexão ativa via SQLite Backup API
         {
@@ -3305,6 +3314,7 @@ mod tests {
                 align_v: None,
                 lower_image_url: None,
                 audio_url: None,
+                section_color: None,
             }],
             is_active: true,
             created_at: "".into(),

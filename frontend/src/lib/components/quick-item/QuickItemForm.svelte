@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { QUICK_ITEM_CONFIG } from './defaults';
+  import { Check } from 'lucide-svelte';
+  import { QUICK_ITEM_CONFIG, SECTION_HEADER_COLORS } from './defaults';
   import type { QuickItemMode } from './types';
 
   interface Props {
@@ -7,9 +8,11 @@
     isMaximized: boolean;
     title: string;
     content: string;
+    sectionColor: string;
     slideCount: number;
     onupdatetitle: (val: string) => void;
     onupdatecontent: (val: string) => void;
+    onupdatesectioncolor: (val: string) => void;
   }
 
   let {
@@ -17,9 +20,11 @@
     isMaximized,
     title,
     content,
+    sectionColor,
     slideCount,
     onupdatetitle,
     onupdatecontent,
+    onupdatesectioncolor,
   }: Props = $props();
 
   const config = $derived(QUICK_ITEM_CONFIG[mode]);
@@ -50,7 +55,34 @@
     />
   </div>
 
-  {#if mode === 'announcement'}
+  {#if mode === 'header'}
+    <div class="space-y-2 shrink-0">
+      <span class="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
+        Cor da Seção
+      </span>
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Cor da seção">
+        {#each SECTION_HEADER_COLORS as preset (preset.id)}
+          {@const active = sectionColor.toLowerCase() === preset.hex.toLowerCase()}
+          <button
+            type="button"
+            onclick={() => onupdatesectioncolor(preset.hex)}
+            aria-label={`Cor ${preset.label}`}
+            aria-pressed={active}
+            title={preset.label}
+            style={`background-color: ${preset.hex}`}
+            class="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:ring-ring {active ? 'ring-2 ring-offset-2 ring-offset-card ring-foreground scale-105' : ''}"
+          >
+            {#if active}
+              <Check size={14} class="text-white drop-shadow-xs" aria-hidden="true" />
+            {/if}
+          </button>
+        {/each}
+      </div>
+      <span class="text-[11px] text-muted-foreground block">
+        Define a cor do ícone e da borda lateral desta seção e dos itens abaixo dela.
+      </span>
+    </div>
+  {:else if mode === 'announcement'}
     <div class="space-y-1.5 flex-1 flex flex-col min-h-0">
       <div class="flex items-center justify-between">
         <label for="item-content" class="text-xs font-bold text-muted-foreground uppercase tracking-wider">

@@ -10,11 +10,12 @@ export class TimerEditorController {
   };
 
   open = $state(false);
-  isMaximized = $state(false);
+  isMaximized = $state(true);
   title = $state('');
   minutes = $state(5);
   seconds = $state(0);
   subtitle = $state('');
+  backgroundUrl = $state('');
   allowOvertime = $state(true);
   initialItem = $state<MediaItem | null>(null);
 
@@ -57,14 +58,16 @@ export class TimerEditorController {
           this.seconds = 0;
         }
         this.subtitle = item.slides[0]?.lower_content || '';
+        this.backgroundUrl = item.lower_image_url || '';
       } else {
         this.initialItem = null;
         this.title = DEFAULT_TIMER_TITLE;
         this.minutes = 5;
         this.seconds = 0;
         this.subtitle = DEFAULT_TIMER_SUBTITLE;
+        this.backgroundUrl = '';
       }
-      this.isMaximized = false;
+      this.isMaximized = true;
       this.allowOvertime = true;
 
       setTimeout(() => {
@@ -125,6 +128,7 @@ export class TimerEditorController {
       artist_or_ref: formatted,
       kind: 'timer',
       slides: [slide],
+      lower_image_url: this.backgroundUrl.trim() || undefined,
     };
   }
 

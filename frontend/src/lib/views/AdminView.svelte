@@ -50,6 +50,7 @@
   import SystemMetricsFooter from '$lib/components/SystemMetricsFooter.svelte';
   import SetlistModal from '$lib/components/SetlistModal.svelte';
   import QuickItemModal from '$lib/components/QuickItemModal.svelte';
+  import { SECTION_HEADER_COLORS, resolveSectionColor } from '$lib/components/quick-item/defaults';
   import ScheduleEditorModal from '$lib/components/ScheduleEditorModal.svelte';
   import TimerEditorModal from '$lib/components/TimerEditorModal.svelte';
   import BottomPanel from '$lib/components/BottomPanel.svelte';
@@ -93,6 +94,8 @@
     ChevronLeft,
     ChevronRight,
     ChevronDown,
+    ChevronsDownUp,
+    ChevronsUpDown,
     ChevronUp,
     Wifi,
     WifiOff,
@@ -355,6 +358,28 @@
     });
   });
 
+  // Itens visíveis na barra lateral da setlist respeitando seções recolhidas
+  const visibleSetlistMedia = $derived.by(() => {
+    const result: { item: MediaItem; inSection: boolean; isFirstInSection: boolean; sectionColor?: string }[] = [];
+    let hasSection = false;
+    let currentHeaderCollapsed = false;
+    let currentSectionColor: string | undefined = undefined;
+    let nextIsFirst = false;
+    for (const item of filteredMedia) {
+      if (item.kind === 'header') {
+        hasSection = true;
+        currentHeaderCollapsed = !!collapsedSectionIds[item.id];
+        currentSectionColor = item.section_color;
+        nextIsFirst = true;
+        result.push({ item, inSection: false, isFirstInSection: false, sectionColor: item.section_color });
+      } else if (!currentHeaderCollapsed) {
+        result.push({ item, inSection: hasSection, isFirstInSection: nextIsFirst, sectionColor: currentSectionColor });
+        nextIsFirst = false;
+      }
+    }
+    return result;
+  });
+
   interface SetlistSectionGroup {
     id: string;
     title: string;
@@ -398,6 +423,10 @@
 
     return groups.filter((g) => g.items.length > 0 || g.headerItem !== undefined);
   });
+
+  const allFlowSectionsCollapsed = $derived(
+    setlistGroups.length > 0 && setlistGroups.every((g) => !!collapsedSectionIds[g.id])
+  );
 
   // Mídia selecionada para exibição no painel central
   const selectedMedia = $derived.by<MediaItem | undefined>(() => {
@@ -1216,7 +1245,9 @@
             ? 'Editar Música'
             : item.kind === 'schedule'
               ? 'Editar Agenda'
-              : 'Editar',
+              : item.kind === 'header'
+                ? 'Editar Seção / Cor'
+                : 'Editar',
         icon: Pencil,
         onclick: () => handleEditItem(item),
       },
@@ -1227,6 +1258,24 @@
         onclick: () => handleOpenRename(item),
       },
     ];
+
+    if (item.kind === 'header') {
+      const currentColor = resolveSectionColor(item.section_color).toLowerCase();
+      contextMenuItems.push(
+        { id: 'div_section_color', divider: true },
+        {
+          id: 'section_color_picker',
+          label: 'Cor da Seção',
+          colorSwatches: SECTION_HEADER_COLORS.map((preset) => ({
+            id: preset.id,
+            label: preset.label,
+            hex: preset.hex,
+            active: currentColor === preset.hex.toLowerCase(),
+            onclick: () => void handleUpdateSectionColor(item, preset.hex),
+          })),
+        }
+      );
+    }
 
     if (item.kind === 'image') {
       contextMenuItems.push({
@@ -1866,6 +1915,24 @@
     }
   }
 
+  async function handleUpdateSectionColor(item: MediaItem, color: string) {
+    const updated: MediaItem = { ...item, section_color: color };
+    try {
+      await fetch('/api/setlist/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item: updated }),
+      });
+      await saveOrUpdateCustomItem(updated);
+    } catch (err) {
+      console.error('Erro ao atualizar cor da seção:', err);
+      notifyError(
+        'Falha ao alterar cor',
+        'Não foi possível salvar a nova cor da seção. Verifique a conexão e tente novamente.'
+      );
+    }
+  }
+
   async function handleSaveQuickItem(item: MediaItem) {
     try {
       await fetch('/api/setlist/add', {
@@ -1999,7 +2066,7 @@
 
 <div class="h-screen w-screen flex flex-col bg-background text-foreground overflow-hidden font-sans">
   <!-- Top Bar / Header Operacional -->
-  <header class="h-14 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-2 shrink-0">
+  <header class="h-14 border-b border-border bg-card/60 pl-4 pr-0 flex items-center justify-between gap-2 shrink-0">
     <h1 class="sr-only">OpenPresenter Minimal — Console do Operador</h1>
 
     <div class="flex items-center gap-2.5 shrink-0">
@@ -2035,7 +2102,7 @@
     <!-- Player de Playback / Áudio Superior -->
     {#if showHeaderAudioWidget}
       <div
-        class="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-emerald-500/12 border border-emerald-600/35 dark:border-emerald-500/45 text-xs text-foreground transition-all shrink-0 max-w-xs sm:max-w-sm md:max-w-md shadow-xs mr-auto"
+        class="flex items-center gap-2 h-8 px-2.5 rounded-none bg-emerald-500/12 border border-emerald-600/35 dark:border-emerald-500/45 text-xs text-foreground transition-all shrink-0 max-w-xs sm:max-w-sm md:max-w-md shadow-xs mr-auto"
         title={`Playback: ${activePlaybackTitle}`}
       >
         <button
@@ -2142,7 +2209,7 @@
     {/if}
 
     <!-- Status e Ações Rápidas -->
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-stretch h-full gap-0 shrink-0">
       <!-- Widget de Cronômetro Global do Operador (aparece somente quando estiver rodando) -->
       {#if isTimerRunning}
         <div
@@ -2191,7 +2258,7 @@
       {/if}
 
       <!-- Status WebSocket & Dropdown de Conexões Ativas -->
-      <div class="relative flex items-center gap-1">
+      <div class="relative flex items-stretch h-full">
         <button
           type="button"
           onclick={() => {
@@ -2201,14 +2268,14 @@
           aria-label="Conexões ativas do WebSocket"
           aria-expanded={isConnectionsDropdownOpen}
           aria-haspopup="true"
-          class="min-h-7 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted/40 hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none border border-border text-xs transition-colors cursor-pointer select-none"
+          class="h-full flex items-center gap-1.5 px-3 rounded-none bg-muted/40 hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary focus-visible:outline-none border-l border-border text-xs transition-colors cursor-pointer select-none"
           title="Ver conexões ativas do WebSocket"
         >
           {#if $isWsConnected}
             <Wifi size={13} class="text-emerald-600 dark:text-emerald-400" />
             <span class="text-emerald-700 dark:text-emerald-400 font-medium">Online</span>
             {#if $connectedClients.length > 0}
-              <span class="text-[11px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 rounded font-mono font-bold leading-none">
+              <span class="text-[11px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 rounded-none font-mono font-bold leading-none">
                 {$connectedClients.length}
               </span>
             {/if}
@@ -2332,7 +2399,7 @@
       </div>
 
       <!-- Menu Dropdown Central de Saídas & Transmissão -->
-      <div class="relative">
+      <div class="relative flex items-stretch h-full">
         <Button
           variant="outline"
           size="sm"
@@ -2340,7 +2407,7 @@
             isOutputsMenuOpen = !isOutputsMenuOpen;
             if (isOutputsMenuOpen) isConnectionsDropdownOpen = false;
           }}
-          class="gap-1.5 text-xs {$castStore.isConnected ? 'border-emerald-600/45 dark:border-emerald-500/50 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : ''}"
+          class="h-full px-3 rounded-none border-y-0 border-r-0 border-l border-border gap-1.5 text-xs {$castStore.isConnected ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : ''}"
           title="Telas de exibição e transmissão (Pública, Palco, OBS, Cast, Remoto)"
           aria-expanded={isOutputsMenuOpen}
           aria-haspopup="true"
@@ -2568,7 +2635,7 @@
         variant="outline"
         size="sm"
         onclick={() => (isTeamsModalOpen = true)}
-        class="gap-1.5 text-xs border-purple-600/35 dark:border-purple-500/35 hover:border-purple-600/60 hover:bg-purple-500/15 text-purple-700 dark:text-purple-300"
+        class="h-full px-3 rounded-none border-y-0 border-r-0 border-l border-border gap-1.5 text-xs hover:bg-purple-500/15 text-purple-700 dark:text-purple-300"
         title="Equipe de Mídia & Escala de Culto"
       >
         <Users size={14} class="text-purple-600 dark:text-purple-400" />
@@ -2586,7 +2653,7 @@
           settingsInitialTab = 'appearance';
           isSettingsOpen = true;
         }}
-        class="gap-1.5 text-xs"
+        class="h-full px-3 rounded-none border-y-0 border-r-0 border-l border-border gap-1.5 text-xs"
         title="Configurações (Aparência, Pastas, Atalhos, Atualizações)"
       >
         <Settings size={14} class="text-muted-foreground" />
@@ -2603,7 +2670,7 @@
             settingsInitialTab = 'about';
             isSettingsOpen = true;
           }}
-          class="min-h-7 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-600/40 dark:border-emerald-500/50 text-emerald-800 dark:text-emerald-300 text-xs font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+          class="h-full flex items-center gap-1.5 px-3 rounded-none bg-emerald-500/15 hover:bg-emerald-500/25 border-l border-border text-emerald-800 dark:text-emerald-300 text-xs font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 focus-visible:outline-none"
           title="Nova versão v{updateInfo.latest_version} disponível! Clique para ver e atualizar."
         >
           <Sparkles size={13} class="text-emerald-600 dark:text-emerald-400" />
@@ -2946,18 +3013,24 @@
 
         <!-- Lista de Itens de Mídia com Reorganização Drag and Drop e Context Menu -->
         <div
-          class="flex-1 overflow-y-auto p-2.5 space-y-1.5"
+          class="flex-1 overflow-y-auto p-0 space-y-0"
           role="region"
           aria-label="Lista de itens da setlist"
           oncontextmenu={handleEmptyContextMenu}
         >
-          {#each filteredMedia as item, idx (item.id)}
+          {#each visibleSetlistMedia as entry, idx (entry.item.id)}
+            {@const item = entry.item}
             {@const realIndex = $mediaItemsList.findIndex((m) => m.id === item.id)}
             <MediaItemRow
               {item}
               index={realIndex === -1 ? idx : realIndex}
               selected={selectedMediaId === item.id}
               isLive={$presentationState.active_media_id === item.id}
+              inSection={entry.inSection}
+              isFirstInSection={entry.isFirstInSection}
+              sectionColor={entry.sectionColor}
+              collapsed={item.kind === 'header' ? !!collapsedSectionIds[item.id] : false}
+              ontogglecollapse={item.kind === 'header' ? () => toggleCollapseSection(item.id) : undefined}
               onclick={() => (selectedMediaId = item.id)}
               oncontextmenu={(e) => handleItemContextMenu(e, item)}
               ondragstartitem={(e, i) => (draggedItemIndex = i)}
@@ -3035,12 +3108,12 @@
         <div
           id={`slide-card-${item.id}-${idx}`}
           class={cn(
-            'group flex flex-col rounded-lg border transition-all duration-150 overflow-hidden select-none relative',
+            'group flex flex-col rounded-none border transition-colors duration-150 overflow-hidden select-none relative',
             isLive
-              ? 'border-emerald-600 dark:border-emerald-500 bg-card shadow-lg ring-2 ring-emerald-500/45'
+              ? 'z-10 border-emerald-500 dark:border-emerald-400 bg-card'
               : isFocused
-                ? 'border-sky-600 dark:border-sky-500 bg-card shadow-md ring-2 ring-sky-500/40'
-                : 'border-border bg-card/60 hover:border-border hover:bg-muted/70'
+                ? 'z-10 border-sky-500 dark:border-sky-400 bg-card'
+                : 'border-border bg-card/60 hover:bg-muted/70'
           )}
         >
           <button
@@ -3200,92 +3273,93 @@
         <!-- MODO FLUXO CONTÍNUO (SHOW FLOW - PROPRESENTER) -->
         <!-- ========================================== -->
         <!-- Cabeçalho do Fluxo Contínuo -->
-        <div class="h-14 px-5 border-b border-border bg-card/40 flex items-center justify-between shrink-0 gap-3">
-          <div class="min-w-0 flex items-center gap-2">
-            <h2 class="text-sm font-bold text-foreground truncate leading-tight flex items-center gap-1.5">
+        <div class="h-14 px-3.5 border-b border-border bg-card/40 flex items-center justify-between shrink-0 gap-2 min-w-0">
+          <div class="min-w-0 flex-1 flex items-center gap-2 overflow-hidden">
+            <h2 class="text-sm font-bold text-foreground truncate leading-tight flex items-center gap-1.5 min-w-0">
               <Rows3 size={15} class="text-sky-600 dark:text-sky-400 shrink-0" />
-              <span>{currentSetlistTitle}</span>
+              <span class="truncate">{currentSetlistTitle}</span>
             </h2>
-            <Badge variant="outline" class="text-[11px] py-0 px-1.5 border-sky-600/35 dark:border-sky-500/35 text-sky-700 dark:text-sky-300 bg-sky-500/15">
+            <Badge
+              variant="outline"
+              class="text-[11px] py-0 px-1.5 border-sky-600/35 dark:border-sky-500/35 text-sky-700 dark:text-sky-300 bg-sky-500/15 hidden xl:inline-flex shrink-0 whitespace-nowrap"
+            >
               Fluxo Contínuo
             </Badge>
-            <span class="text-xs text-muted-foreground hidden sm:inline">
+            <span class="text-xs text-muted-foreground hidden 2xl:inline shrink-0 whitespace-nowrap">
               ({setlistGroups.length} {setlistGroups.length === 1 ? 'seção' : 'seções'} • {$mediaItemsList.length} itens)
             </span>
           </div>
 
           <!-- Ações e Alternador de Modo -->
-          <div class="flex items-center gap-2 shrink-0">
-            <!-- Botões Expandir / Recolher Tudo -->
-            <div class="flex items-center gap-1 mr-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onclick={expandAllFlowSections}
-                class="text-[11px] h-7 px-2 text-muted-foreground hover:text-foreground"
-                title="Expandir todas as seções"
-              >
-                <ChevronDown size={13} />
-                <span class="hidden md:inline">Expandir</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onclick={collapseAllFlowSections}
-                class="text-[11px] h-7 px-2 text-muted-foreground hover:text-foreground"
-                title="Recolher todas as seções"
-              >
-                <ChevronUp size={13} />
-                <span class="hidden md:inline">Recolher</span>
-              </Button>
-            </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <!-- Toggle Expandir / Recolher Todas as Seções -->
+            <Button
+              variant="secondary"
+              size="icon"
+              onclick={() => {
+                if (allFlowSectionsCollapsed) {
+                  expandAllFlowSections();
+                } else {
+                  collapseAllFlowSections();
+                }
+              }}
+              aria-pressed={allFlowSectionsCollapsed}
+              aria-label={allFlowSectionsCollapsed ? 'Expandir todas as seções' : 'Recolher todas as seções'}
+              title={allFlowSectionsCollapsed ? 'Expandir todas as seções' : 'Recolher todas as seções'}
+              class="h-8 w-8 shrink-0"
+            >
+              {#if allFlowSectionsCollapsed}
+                <ChevronsUpDown size={15} />
+              {:else}
+                <ChevronsDownUp size={15} />
+              {/if}
+            </Button>
 
-            <!-- Botão Parar Apresentação se houver algo ao vivo -->
+            <!-- Navegação Anterior / Parar / Próximo (visível apenas quando há apresentação ao vivo) -->
             {#if $presentationState.display_mode === 'live'}
-              <Button
-                variant="destructive"
-                size="sm"
-                onclick={stopPresentation}
-                aria-label="Parar apresentação (Esc)"
-                title="Parar Projeção (Esc)"
-                class="gap-1.5 text-xs font-semibold"
-              >
-                <Square size={13} class="fill-current" />
-                <span class="hidden sm:inline">Parar</span>
-              </Button>
+              <div class="flex items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onclick={prevSlide}
+                  aria-label="Slide anterior (Seta para a esquerda)"
+                  title="Slide Anterior (←)"
+                  class="h-8 w-8"
+                >
+                  <ChevronLeft size={14} />
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="icon"
+                  onclick={stopPresentation}
+                  aria-label="Parar apresentação (Esc)"
+                  title="Parar Projeção (Esc)"
+                  class="h-8 w-8 shadow-sm"
+                >
+                  <Square size={12} class="fill-current" />
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onclick={nextSlide}
+                  aria-label="Próximo slide (Seta para a direita ou barra de espaço)"
+                  title="Próximo Slide (→ ou Espaço)"
+                  class="h-8 w-8"
+                >
+                  <ChevronRight size={14} />
+                </Button>
+              </div>
             {/if}
-
-            <!-- Navegação Anterior / Próximo -->
-            <Button
-              variant="secondary"
-              size="sm"
-              onclick={prevSlide}
-              aria-label="Slide anterior"
-              title="Slide Anterior (←)"
-              class="gap-1 text-xs"
-            >
-              <ChevronLeft size={14} />
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onclick={nextSlide}
-              aria-label="Próximo slide"
-              title="Próximo Slide (→ ou Espaço)"
-              class="gap-1 text-xs"
-            >
-              <ChevronRight size={14} />
-            </Button>
 
             <div class="h-4 w-[1px] bg-border mx-1"></div>
 
             <!-- Seletor do Modo de Visualização -->
-            <div class="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border">
+            <div class="flex items-center bg-muted/60 p-0.5 rounded-none border border-border">
               <button
                 type="button"
                 onclick={() => setSetlistViewMode('item')}
                 aria-pressed={false}
-                class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded-none text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                 title="Alternar para Modo Item Focado"
               >
                 <LayoutGrid size={13} />
@@ -3295,7 +3369,7 @@
                 type="button"
                 onclick={() => setSetlistViewMode('flow')}
                 aria-pressed={true}
-                class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded text-xs font-semibold transition-all cursor-pointer bg-background text-foreground shadow-xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded-none text-xs font-semibold transition-all cursor-pointer bg-background text-foreground shadow-xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                 title="Modo Fluxo Contínuo ProPresenter ativo"
               >
                 <Rows3 size={13} class="text-sky-600 dark:text-sky-400" />
@@ -3306,35 +3380,45 @@
         </div>
 
         <!-- Conteúdo Rolável com as Seções e Itens em Linha Contínua -->
-        <div class="flex-1 overflow-y-auto p-4 space-y-6">
+        <div class="flex-1 overflow-y-auto p-0 space-y-0">
           {#each setlistGroups as group (group.id)}
             {@const isSectionCompleted = !!completedSectionIds[group.id]}
             {@const isSectionCollapsed = !!collapsedSectionIds[group.id]}
+            {@const groupColor = resolveSectionColor(group.headerItem?.section_color)}
 
             <section
               class={cn(
-                'rounded-xl border transition-all duration-200 overflow-hidden',
+                'rounded-none border-b border-r-0 border-t-0 border-l-[3px] transition-colors duration-200 overflow-hidden',
                 isSectionCompleted
-                  ? 'border-emerald-600/40 dark:border-emerald-800/50 bg-card/40 opacity-80'
-                  : 'border-border/80 bg-card/60 shadow-xs'
+                  ? 'border-b-emerald-600/40 dark:border-b-emerald-800/50 bg-card/40 opacity-80'
+                  : 'border-b-border/80 bg-card/60'
               )}
+              style={`border-left-color: ${isSectionCompleted ? `color-mix(in srgb, ${groupColor} 55%, transparent)` : groupColor}`}
             >
               <!-- BARRA DE CABEÇALHO DA SEÇÃO (Estilo ProPresenter Header Bar) -->
               <div
+                role="group"
+                aria-label={`Seção: ${group.title}`}
+                oncontextmenu={(e) => {
+                  if (group.headerItem) {
+                    handleItemContextMenu(e, group.headerItem);
+                  }
+                }}
                 class={cn(
-                  'px-3.5 py-2.5 flex items-center justify-between select-none transition-colors border-b',
-                  isSectionCompleted
-                    ? 'bg-emerald-500/12 border-emerald-600/30 dark:border-emerald-900/40 text-foreground'
-                    : 'bg-sky-500/12 border-sky-600/30 dark:border-sky-900/40 text-foreground'
+                  'px-2.5 py-2 flex items-center justify-between gap-2 select-none transition-colors border-b text-foreground',
+                  isSectionCompleted && 'bg-emerald-500/12 border-b-emerald-600/30 dark:border-b-emerald-900/40'
                 )}
+                style={!isSectionCompleted
+                  ? `background-color: color-mix(in srgb, ${groupColor} 12%, transparent); border-bottom-color: color-mix(in srgb, ${groupColor} 30%, transparent)`
+                  : undefined}
               >
-                <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
                   <button
                     type="button"
                     onclick={() => toggleCollapseSection(group.id)}
                     aria-expanded={!isSectionCollapsed}
                     aria-label={isSectionCollapsed ? `Expandir seção ${group.title}` : `Recolher seção ${group.title}`}
-                    class="w-7 h-7 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                    class="w-7 h-7 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                     title={isSectionCollapsed ? 'Expandir Seção' : 'Recolher Seção'}
                   >
                     {#if isSectionCollapsed}
@@ -3345,7 +3429,7 @@
                   </button>
 
                   <div class="flex items-center gap-2 min-w-0">
-                    <Bookmark size={15} class={isSectionCompleted ? 'text-emerald-600 dark:text-emerald-400' : 'text-sky-600 dark:text-sky-400'} />
+                    <Bookmark size={15} class="shrink-0" style={`color: ${groupColor}`} />
                     <h3 class={cn('font-bold text-sm tracking-tight truncate', isSectionCompleted && 'line-through text-muted-foreground')}>
                       {group.title}
                     </h3>
@@ -3364,18 +3448,18 @@
                 </div>
 
                 <!-- Ações da Seção -->
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-1 shrink-0">
                   <!-- Botão Apresentar Seção Inteira -->
                   <Button
                     variant="default"
-                    size="sm"
+                    size="icon"
                     onclick={() => presentEntireSection(group)}
                     disabled={group.items.length === 0 || group.totalSlides === 0}
-                    class="h-7 px-2.5 text-xs gap-1 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
+                    aria-label={`Apresentar seção ${group.title} em sequência contínua`}
+                    class="h-7 w-7 p-0 bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
                     title="Apresentar toda esta seção em sequência contínua"
                   >
                     <Play size={12} class="fill-current" />
-                    <span>Apresentar Seção</span>
                   </Button>
 
                   <!-- Botão Marcar Concluído -->
@@ -3385,7 +3469,7 @@
                     aria-pressed={isSectionCompleted}
                     aria-label={isSectionCompleted ? `Desmarcar conclusão da seção ${group.title}` : `Marcar seção ${group.title} como concluída`}
                     class={cn(
-                      'min-w-7 min-h-7 p-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
+                      'w-7 h-7 rounded-md border text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
                       isSectionCompleted
                         ? 'border-emerald-600/50 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/25'
                         : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -3399,7 +3483,7 @@
 
               <!-- ITENS DA SEÇÃO -->
               {#if !isSectionCollapsed}
-                <div class="p-3.5 space-y-4">
+                <div class="p-0 space-y-0">
                   {#each group.items as item (item.id)}
                     {@const isItemCompleted = !!completedItemIds[item.id]}
                     {@const isItemCollapsed = !!collapsedItemIds[item.id]}
@@ -3407,13 +3491,14 @@
 
                     <div
                       class={cn(
-                        'rounded-lg border transition-all duration-150 overflow-hidden',
+                        'rounded-none border-b border-r-0 border-t-0 border-l-[3px] transition-colors duration-150 overflow-hidden',
                         isItemLive
-                          ? 'border-emerald-600 dark:border-emerald-500 bg-card shadow-md ring-1 ring-emerald-500/40'
+                          ? 'border-b-emerald-500 bg-card'
                           : isItemCompleted
-                            ? 'border-border/70 bg-card/40 opacity-75'
-                            : 'border-border bg-card hover:border-border/90'
+                            ? 'border-b-border/70 bg-card/40 opacity-75'
+                            : 'border-b-border bg-card'
                       )}
+                      style={`border-left-color: color-mix(in srgb, ${groupColor} 45%, transparent)`}
                     >
                       <!-- BARRA DE CABEÇALHO DO ITEM (Estilo ProPresenter Item Bar) -->
                       <div class="px-3 py-2 bg-muted/40 border-b border-border flex items-center justify-between gap-2 select-none">
@@ -3479,22 +3564,22 @@
                         </div>
 
                         <!-- Ações do Item -->
-                        <div class="flex items-center gap-1.5 shrink-0">
+                        <div class="flex items-center gap-1 shrink-0">
                           <!-- Botão Projetar Item a partir do Slide 0 -->
                           {#if item.slides && item.slides.length > 0}
                             <Button
                               variant={isItemLive ? 'live' : 'secondary'}
-                              size="sm"
+                              size="icon"
                               onclick={() => {
                                 selectedMediaId = item.id;
                                 focusedSlideIndex = 0;
                                 selectSlide(item.id, 0);
                               }}
-                              class="h-7 px-2.5 text-[11px] gap-1 font-medium"
+                              aria-label={`Iniciar apresentação de ${item.title} no telão`}
+                              class="h-7 w-7 p-0"
                               title="Iniciar apresentação deste item no telão"
                             >
-                              <Play size={10} class="fill-current" />
-                              <span>Ao Vivo</span>
+                              <Play size={11} class="fill-current" />
                             </Button>
                           {/if}
 
@@ -3519,9 +3604,9 @@
 
                       <!-- GRADE DE SLIDES DO ITEM -->
                       {#if !isItemCollapsed}
-                        <div class="p-3 bg-muted/20">
+                        <div class="p-0 bg-muted/20">
                           {#if item.slides && item.slides.length > 0}
-                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-0">
                               {#each item.slides as slide, sIdx (slide.id)}
                                 {@render renderSlideCard(item, slide, sIdx)}
                               {/each}
@@ -3535,7 +3620,7 @@
                       {/if}
                     </div>
                   {:else}
-                    <div class="p-4 text-center text-xs text-muted-foreground border border-dashed border-border rounded-lg">
+                    <div class="p-4 text-center text-xs text-muted-foreground border-t border-dashed border-border rounded-none">
                       Nenhum item nesta seção. Adicione itens através do painel da setlist ou menu de mídias.
                     </div>
                   {/each}
@@ -3600,74 +3685,61 @@
 
             <!-- Ações e Controles de Navegação -->
             <div class="flex items-center gap-1.5 shrink-0">
-              {#if isSelectedMediaLive}
+              <Button
+                variant="secondary"
+                size="icon"
+                onclick={prevSlide}
+                aria-label="Slide anterior (Seta para a esquerda)"
+                title="Slide Anterior (←)"
+                class="h-8 w-8"
+              >
+                <ChevronLeft size={14} />
+              </Button>
+
+              {#if isSelectedMediaLive && $presentationState.active_slide_index === focusedSlideIndex}
                 <Button
                   variant="destructive"
-                  size="sm"
+                  size="icon"
                   onclick={stopPresentation}
                   aria-label="Parar apresentação (Esc)"
                   title="Parar Projeção (Esc)"
-                  class="gap-1.5 text-xs font-semibold"
+                  class="h-8 w-8 shadow-sm"
                 >
-                  <Square size={13} class="fill-current" />
-                  {#if $previewLabelsStore}
-                    <span>Parar (Esc)</span>
-                  {/if}
+                  <Square size={12} class="fill-current" />
+                </Button>
+              {:else}
+                <Button
+                  variant={isSelectedMediaLive ? 'live' : 'default'}
+                  size="icon"
+                  onclick={() => presentSlide(focusedSlideIndex)}
+                  aria-label="Apresentar slide selecionado (Enter)"
+                  title="Apresentar Slide Focado (Enter)"
+                  class="h-8 w-8 shadow-sm"
+                >
+                  <Play size={12} class="fill-current" />
                 </Button>
               {/if}
 
               <Button
-                variant={isSelectedMediaLive ? 'live' : 'default'}
-                size="sm"
-                onclick={() => presentSlide(focusedSlideIndex)}
-                aria-label="Apresentar slide selecionado (Enter)"
-                title="Apresentar Slide Focado (Enter)"
-                class="gap-1.5 text-xs font-semibold shadow-sm"
-              >
-                <Play size={13} class="fill-current" />
-                {#if $previewLabelsStore}
-                  <span>Apresentar (Enter)</span>
-                {/if}
-              </Button>
-
-              <div class="h-4 w-[1px] bg-border mx-1"></div>
-
-              <Button
                 variant="secondary"
-                size="sm"
-                onclick={prevSlide}
-                aria-label="Slide anterior (Seta para a esquerda)"
-                title="Slide Anterior (←)"
-                class="gap-1 text-xs"
-              >
-                <ChevronLeft size={14} />
-                {#if $previewLabelsStore}
-                  <span>Anterior</span>
-                {/if}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
+                size="icon"
                 onclick={nextSlide}
                 aria-label="Próximo slide (Seta para a direita ou barra de espaço)"
                 title="Próximo Slide (→ ou Espaço)"
-                class="gap-1 text-xs"
+                class="h-8 w-8"
               >
-                {#if $previewLabelsStore}
-                  <span>Próximo</span>
-                {/if}
                 <ChevronRight size={14} />
               </Button>
 
               <div class="h-4 w-[1px] bg-border mx-1"></div>
 
               <!-- Seletor do Modo de Visualização -->
-              <div class="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border">
+              <div class="flex items-center bg-muted/60 p-0.5 rounded-none border border-border">
                 <button
                   type="button"
                   onclick={() => setSetlistViewMode('item')}
                   aria-pressed={true}
-                  class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded text-xs font-semibold transition-all cursor-pointer bg-background text-foreground shadow-xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                  class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded-none text-xs font-semibold transition-all cursor-pointer bg-background text-foreground shadow-xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                   title="Modo Item Focado ativo"
                 >
                   <LayoutGrid size={13} />
@@ -3677,7 +3749,7 @@
                   type="button"
                   onclick={() => setSetlistViewMode('flow')}
                   aria-pressed={false}
-                  class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                  class="flex items-center gap-1 min-h-7 px-2.5 py-1 rounded-none text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                   title="Alternar para Modo Fluxo Contínuo ProPresenter"
                 >
                   <Rows3 size={13} />
@@ -3689,12 +3761,12 @@
 
           <!-- Grade de Slides do Item Selecionado (Aspect Ratio 16:9) -->
           <div
-            class="flex-1 overflow-y-auto p-5"
+            class="flex-1 overflow-y-auto p-0"
             role="region"
             aria-label="Grade de slides"
             oncontextmenu={handleSlidesGridContextMenu}
           >
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0">
               {#each selectedMedia.slides as slide, idx (slide.id)}
                 {@render renderSlideCard(selectedMedia, slide, idx)}
               {/each}
@@ -3721,13 +3793,13 @@
     {#if isPreviewSidebarOpen}
       <aside class="w-72 xl:w-80 2xl:w-96 border-l border-border bg-card/30 flex flex-col shrink-0 overflow-y-auto">
         <!-- Botões de Controle Global da Projeção e Botão Fechar Sidebar -->
-        <div class="p-3 border-b border-border {isOutputControlsCollapsed ? 'py-2.5' : 'space-y-2'} bg-card/60 shrink-0 transition-all">
-          <div class="flex items-center justify-between">
+        <div class="p-0 border-b border-border bg-card/60 shrink-0 transition-all">
+          <div class="flex items-center justify-between px-3 py-2">
             <button
               type="button"
               onclick={toggleOutputControlsCollapse}
               aria-expanded={!isOutputControlsCollapsed}
-              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded"
+              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded-none"
               title={isOutputControlsCollapsed ? 'Expandir controle de saídas' : 'Recolher controle de saídas'}
             >
               <Radio size={14} class="text-emerald-600 dark:text-emerald-400 group-hover:text-primary transition-colors" />
@@ -3738,7 +3810,7 @@
               type="button"
               onclick={() => (isPreviewSidebarOpen = false)}
               aria-label="Recolher painel de saídas"
-              class="w-7 h-7 rounded hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+              class="w-7 h-7 rounded-none hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
               title="Recolher painel de saídas"
             >
               <PanelRightClose size={14} />
@@ -3746,14 +3818,14 @@
           </div>
 
           {#if !isOutputControlsCollapsed}
-            <div class="grid grid-cols-4 gap-1.5 pt-0.5 animate-in fade-in duration-150">
+            <div class="grid grid-cols-4 gap-0 border-t border-border animate-in fade-in duration-150">
               <!-- Botão Ao Vivo -->
               <Button
                 variant={$presentationState.display_mode === 'live' && $presentationState.active_media_id ? 'live' : 'secondary'}
                 size="sm"
                 aria-pressed={$presentationState.display_mode === 'live' && Boolean($presentationState.active_media_id)}
                 onclick={() => setDisplayMode('live')}
-                class="min-h-8 text-[11px] px-1.5 flex items-center justify-center gap-1 whitespace-nowrap"
+                class="min-h-8 text-[11px] px-1.5 rounded-none flex items-center justify-center gap-1 whitespace-nowrap"
                 title="Colocar projeção ao vivo"
               >
                 <Radio size={$previewLabelsStore ? 12 : 14} />
@@ -3767,7 +3839,7 @@
                 variant="secondary"
                 size="sm"
                 onclick={stopPresentation}
-                class="min-h-8 text-[11px] px-1.5 hover:bg-destructive/15 hover:text-destructive flex items-center justify-center gap-1 whitespace-nowrap"
+                class="min-h-8 text-[11px] px-1.5 rounded-none border-l-0 hover:bg-destructive/15 hover:text-destructive flex items-center justify-center gap-1 whitespace-nowrap"
                 title="Parar apresentação (Esc)"
               >
                 <Square size={$previewLabelsStore ? 12 : 14} class="text-destructive" />
@@ -3782,7 +3854,7 @@
                 size="sm"
                 aria-pressed={$presentationState.display_mode === 'blackout'}
                 onclick={toggleBlackout}
-                class="min-h-8 text-[11px] px-1.5 flex items-center justify-center gap-1 whitespace-nowrap"
+                class="min-h-8 text-[11px] px-1.5 rounded-none border-l-0 flex items-center justify-center gap-1 whitespace-nowrap"
                 title="Blackout total (. ou Alt+B ou F1)"
               >
                 <EyeOff size={$previewLabelsStore ? 12 : 14} />
@@ -3797,7 +3869,7 @@
                 size="sm"
                 aria-pressed={$presentationState.display_mode === 'cleartext'}
                 onclick={toggleClearText}
-                class="min-h-8 text-[11px] px-1.5 flex items-center justify-center gap-1 whitespace-nowrap"
+                class="min-h-8 text-[11px] px-1.5 rounded-none border-l-0 flex items-center justify-center gap-1 whitespace-nowrap"
                 title="Ocultar texto / Só Fundo (, ou Alt+C ou / ou F2/F3)"
               >
                 <ImageIcon size={$previewLabelsStore ? 12 : 14} />
@@ -3810,13 +3882,13 @@
         </div>
 
         <!-- PREVIEW PUBLIC (16:9) -->
-        <div class="p-3 border-b border-border {isPublicPreviewCollapsed ? 'py-2.5' : 'space-y-2'} transition-all">
-          <div class="flex items-center justify-between">
+        <div class="p-0 border-b border-border transition-all">
+          <div class="h-9 flex items-stretch justify-between pl-3 pr-0 {!isPublicPreviewCollapsed ? 'border-b border-border' : ''}">
             <button
               type="button"
               onclick={togglePublicPreviewCollapse}
               aria-expanded={!isPublicPreviewCollapsed}
-              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded"
+              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded-none"
               title={isPublicPreviewCollapsed ? 'Expandir preview da tela pública' : 'Recolher preview da tela pública'}
             >
               <MonitorPlay size={14} class="text-emerald-600 dark:text-emerald-400 group-hover:text-primary transition-colors" />
@@ -3824,19 +3896,23 @@
               <ChevronDown size={13} class="text-muted-foreground group-hover:text-foreground transition-transform duration-200 {isPublicPreviewCollapsed ? '-rotate-90' : ''}" />
             </button>
 
-            <div class="flex items-center gap-1">
+            <div class="flex items-stretch gap-0 shrink-0">
               <button
                 type="button"
                 onclick={() => reloadOutputs('public')}
                 aria-label="Recarregar tela pública (projetor) remotamente"
-                class="w-7 h-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                class="w-9 h-full rounded-none flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none border-l border-border"
                 title="Recarregar tela pública (projetor) remotamente"
               >
                 <RefreshCw size={12} />
               </button>
-              <Badge variant={$presentationState.public_connected ? 'success' : 'secondary'} class="text-[11px] py-0 px-1.5">
+              <span
+                class="h-full px-2.5 inline-flex items-center text-[11px] font-semibold rounded-none border-l border-border {$presentationState.public_connected
+                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-muted text-muted-foreground'}"
+              >
                 {$presentationState.public_connected ? 'Conectado' : 'Aguardando'}
-              </Badge>
+              </span>
             </div>
           </div>
 
@@ -3859,13 +3935,13 @@
         </div>
 
         <!-- PREVIEW STAGE (16:9) -->
-        <div class="p-3 border-b border-border {isStagePreviewCollapsed ? 'py-2.5' : 'space-y-2'} transition-all">
-          <div class="flex items-center justify-between">
+        <div class="p-0 border-b border-border transition-all">
+          <div class="h-9 flex items-stretch justify-between pl-3 pr-0 {!isStagePreviewCollapsed ? 'border-b border-border' : ''}">
             <button
               type="button"
               onclick={toggleStagePreviewCollapse}
               aria-expanded={!isStagePreviewCollapsed}
-              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded"
+              class="min-h-6 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none rounded-none"
               title={isStagePreviewCollapsed ? 'Expandir preview do monitor de palco' : 'Recolher preview do monitor de palco'}
             >
               <Tv size={14} class="text-emerald-600 dark:text-emerald-400 group-hover:text-primary transition-colors" />
@@ -3873,19 +3949,23 @@
               <ChevronDown size={13} class="text-muted-foreground group-hover:text-foreground transition-transform duration-200 {isStagePreviewCollapsed ? '-rotate-90' : ''}" />
             </button>
 
-            <div class="flex items-center gap-1">
+            <div class="flex items-stretch gap-0 shrink-0">
               <button
                 type="button"
                 onclick={() => reloadOutputs('stage')}
                 aria-label="Recarregar tela de retorno de palco remotamente"
-                class="w-7 h-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                class="w-9 h-full rounded-none flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none border-l border-border"
                 title="Recarregar tela de retorno de palco remotamente"
               >
                 <RefreshCw size={12} />
               </button>
-              <Badge variant={$presentationState.stage_connected ? 'success' : 'secondary'} class="text-[11px] py-0 px-1.5">
+              <span
+                class="h-full px-2.5 inline-flex items-center text-[11px] font-semibold rounded-none border-l border-border {$presentationState.stage_connected
+                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-muted text-muted-foreground'}"
+              >
                 {$presentationState.stage_connected ? 'Conectado' : 'Aguardando'}
-              </Badge>
+              </span>
             </div>
           </div>
 

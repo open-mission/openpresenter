@@ -11,7 +11,7 @@
   let { isMaximized, isEditing, ontogglemaximized, onclose }: Props = $props();
 </script>
 
-<div class="h-14 px-6 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
+<div class="min-h-16 px-6 py-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60 gap-3">
   <div class="flex items-center gap-2.5">
     <div
       class="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0"
