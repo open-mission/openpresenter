@@ -46,6 +46,8 @@
     getStoredSafeDispatch,
     setStoredSafeDispatch,
     pairRemoteOperator,
+    unlockWithMasterPassword,
+    activateTrustedDevice,
     extractSongSlides,
     triggerHaptic,
   } from '$lib/remoteData';
@@ -74,6 +76,7 @@
   let operatorPinInput = $state('');
   let operatorPinError = $state('');
   let isVerifyingOperatorPin = $state(false);
+  let masterPasswordEnabled = $state(false);
   let isStopConfirmOpen = $state(false);
   let isSetlistSelectorOpen = $state(false);
   let isBibleSelectorOpen = $state(false);
@@ -351,9 +354,49 @@
     initAppTheme();
 
     const controller = new AbortController();
-    void restoreRemoteSession({ signal: controller.signal }).then(({ authenticated }) => {
+    const bootstrap = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const deviceToken = params.get('device');
+        if (deviceToken) {
+          // Remove o token da barra de endereço imediatamente
+          params.delete('device');
+          const nextSearch = params.toString();
+          const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+          const activation = await activateTrustedDevice(deviceToken);
+          if (activation.ok && !controller.signal.aborted) {
+            notifySuccess(
+              'Aparelho autorizado',
+              activation.deviceName
+                ? `"${activation.deviceName}" foi salvo como aparelho seguro.`
+                : 'Este aparelho agora acessa o controle remoto automaticamente.'
+            );
+          } else if (!controller.signal.aborted) {
+            notifyError(
+              'Link inválido ou revogado',
+              'Gere um novo aparelho seguro nas Configurações → Acesso em rede.'
+            );
+          }
+        }
+      } catch {
+        // Ignora erro de parse da URL
+      }
+
+      const { authenticated } = await restoreRemoteSession({ signal: controller.signal });
       if (authenticated && !controller.signal.aborted) initWebSocket('remote');
-    });
+
+      try {
+        const sess = await fetchAuthSession(controller.signal);
+        if (!controller.signal.aborted) {
+          masterPasswordEnabled = Boolean(sess.master_enabled);
+        }
+      } catch {
+        // Mantém false quando offline
+      }
+    };
+    void bootstrap();
+
     return () => {
       controller.abort();
       if (songSearchTimeout) clearTimeout(songSearchTimeout);
@@ -446,6 +489,22 @@
     setOperatorUnlocked(true);
     closeOperatorPinModal();
     notifySuccess('Controle liberado', 'Modo de operação completo ativo neste dispositivo.');
+  }
+
+  async function handleVerifyMasterPassword(password: string) {
+    isVerifyingOperatorPin = true;
+    operatorPinError = '';
+    const result = await unlockWithMasterPassword(password);
+    isVerifyingOperatorPin = false;
+    if (!result.ok) {
+      operatorPinError = result.error || 'Senha master incorreta.';
+      return;
+    }
+    closeWebSocket();
+    initWebSocket('remote');
+    setOperatorUnlocked(true);
+    closeOperatorPinModal();
+    notifySuccess('Controle liberado', 'Modo de operação desbloqueado via senha master.');
   }
 
   // --- Carregamentos de API ---
@@ -1035,8 +1094,10 @@
     inputPin={operatorPinInput}
     errorMessage={operatorPinError}
     isVerifying={isVerifyingOperatorPin}
+    masterEnabled={masterPasswordEnabled}
     onPinChange={(val) => (operatorPinInput = val)}
     onSubmit={() => void handleVerifyOperatorPin()}
+    onSubmitMaster={(pwd) => void handleVerifyMasterPassword(pwd)}
     onClose={closeOperatorPinModal}
   />
 

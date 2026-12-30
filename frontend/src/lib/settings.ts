@@ -234,6 +234,7 @@ export const DEFAULT_SECTIONS: CustomSectionConfig[] = [
 ];
 
 const STORAGE_THEME_KEY = 'open_presenter_theme';
+const STORAGE_THEME_PRESET_KEY = 'open_presenter_theme_preset';
 const STORAGE_BASE_COLOR_KEY = 'open_presenter_base_color';
 const STORAGE_ACCENT_THEME_KEY = 'open_presenter_accent_theme';
 const STORAGE_SECTIONS_KEY = 'open_presenter_sections';
@@ -362,7 +363,366 @@ export function loadInitialToastPosition(): ToastPosition {
   return 'top-right';
 }
 
+export interface ThemePreset {
+  id: string;
+  label: string;
+  description: string;
+  category: 'shadcn' | 'coding';
+  isDark: boolean;
+  tokens: {
+    bg: string;
+    card: string;
+    border: string;
+    muted: string;
+    mutedFg: string;
+    fg: string;
+    primary: string;
+    primaryFg: string;
+    ring: string;
+  };
+}
+
+export const THEME_PRESETS: ThemePreset[] = [
+  // --- Presets de Codificação / IDEs ---
+  {
+    id: 'dracula',
+    label: 'Dracula',
+    description: 'Roxo vibrante sobre cinza grafite',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#282a36',
+      card: '#21222c',
+      border: '#44475a',
+      muted: '#343746',
+      mutedFg: '#9da5c6',
+      fg: '#f8f8f2',
+      primary: '#bd93f9',
+      primaryFg: '#1e1f29',
+      ring: '#bd93f9',
+    },
+  },
+  {
+    id: 'cobalt2',
+    label: 'Cobalt2',
+    description: 'Azul profundo com destaque dourado',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#193549',
+      card: '#122738',
+      border: '#265475',
+      muted: '#1f4662',
+      mutedFg: '#9ec3de',
+      fg: '#ffffff',
+      primary: '#ffc600',
+      primaryFg: '#122738',
+      ring: '#ffc600',
+    },
+  },
+  {
+    id: 'tokyo-night',
+    label: 'Tokyo Night',
+    description: 'Azul noturno suave e elegante',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#1a1b26',
+      card: '#16161e',
+      border: '#292e42',
+      muted: '#24283b',
+      mutedFg: '#848db7',
+      fg: '#c0caf5',
+      primary: '#7aa2f7',
+      primaryFg: '#15161e',
+      ring: '#7aa2f7',
+    },
+  },
+  {
+    id: 'catppuccin-mocha',
+    label: 'Catppuccin Mocha',
+    description: 'Tons pastel quentes em fundo escuro',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#1e1e2e',
+      card: '#181825',
+      border: '#313244',
+      muted: '#26263a',
+      mutedFg: '#9399b2',
+      fg: '#cdd6f4',
+      primary: '#cba6f7',
+      primaryFg: '#11111b',
+      ring: '#cba6f7',
+    },
+  },
+  {
+    id: 'one-dark',
+    label: 'One Dark',
+    description: 'Clássico do Atom / VS Code',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#282c34',
+      card: '#21252b',
+      border: '#3e4451',
+      muted: '#2c313c',
+      mutedFg: '#8a92a1',
+      fg: '#e5e9f0',
+      primary: '#61afef',
+      primaryFg: '#1a1d23',
+      ring: '#61afef',
+    },
+  },
+  {
+    id: 'nord',
+    label: 'Nord',
+    description: 'Paleta ártica minimalista',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#2e3440',
+      card: '#242933',
+      border: '#434c5e',
+      muted: '#3b4252',
+      mutedFg: '#a3b1c6',
+      fg: '#eceff4',
+      primary: '#88c0d0',
+      primaryFg: '#1e222a',
+      ring: '#88c0d0',
+    },
+  },
+  {
+    id: 'gruvbox-dark',
+    label: 'Gruvbox Dark',
+    description: 'Retrô terroso com âmbar quente',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#282828',
+      card: '#1d2021',
+      border: '#3c3836',
+      muted: '#32302f',
+      mutedFg: '#a89984',
+      fg: '#ebdbb2',
+      primary: '#fabd2f',
+      primaryFg: '#1d2021',
+      ring: '#fabd2f',
+    },
+  },
+  {
+    id: 'monokai',
+    label: 'Monokai',
+    description: 'Alto contraste com verde lima',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#272822',
+      card: '#1e1f1c',
+      border: '#3e3d32',
+      muted: '#31322a',
+      mutedFg: '#a59f85',
+      fg: '#f8f8f2',
+      primary: '#a6e22e',
+      primaryFg: '#1e1f1c',
+      ring: '#a6e22e',
+    },
+  },
+  {
+    id: 'solarized-dark',
+    label: 'Solarized Dark',
+    description: 'Azul-petróleo suave para longas sessões',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#002b36',
+      card: '#073642',
+      border: '#19505e',
+      muted: '#0b3f4c',
+      mutedFg: '#93a1a1',
+      fg: '#eee8d5',
+      primary: '#268bd2',
+      primaryFg: '#ffffff',
+      ring: '#268bd2',
+    },
+  },
+  {
+    id: 'github-dark',
+    label: 'GitHub Dark',
+    description: 'Grafite limpo com azul elétrico',
+    category: 'coding',
+    isDark: true,
+    tokens: {
+      bg: '#0d1117',
+      card: '#161b22',
+      border: '#30363d',
+      muted: '#21262d',
+      mutedFg: '#8b949e',
+      fg: '#e6edf3',
+      primary: '#58a6ff',
+      primaryFg: '#0d1117',
+      ring: '#58a6ff',
+    },
+  },
+  {
+    id: 'github-light',
+    label: 'GitHub Light',
+    description: 'Claro nítido com destaque azul',
+    category: 'coding',
+    isDark: false,
+    tokens: {
+      bg: '#ffffff',
+      card: '#f6f8fa',
+      border: '#d0d7de',
+      muted: '#eaeef2',
+      mutedFg: '#59636e',
+      fg: '#1f2328',
+      primary: '#0969da',
+      primaryFg: '#ffffff',
+      ring: '#0969da',
+    },
+  },
+  {
+    id: 'solarized-light',
+    label: 'Solarized Light',
+    description: 'Papel quente confortável à vista',
+    category: 'coding',
+    isDark: false,
+    tokens: {
+      bg: '#fdf6e3',
+      card: '#eee8d5',
+      border: '#d5ccb4',
+      muted: '#e6dfc8',
+      mutedFg: '#586e75',
+      fg: '#073642',
+      primary: '#268bd2',
+      primaryFg: '#ffffff',
+      ring: '#268bd2',
+    },
+  },
+
+  // --- Presets shadcn/ui ---
+  {
+    id: 'shadcn-neutral',
+    label: 'Neutral',
+    description: 'Padrão monocromático escuro',
+    category: 'shadcn',
+    isDark: true,
+    tokens: {
+      bg: '#0a0a0a',
+      card: '#141414',
+      border: '#262626',
+      muted: '#262626',
+      mutedFg: '#a3a3a3',
+      fg: '#fafafa',
+      primary: '#fafafa',
+      primaryFg: '#0a0a0a',
+      ring: '#a3a3a3',
+    },
+  },
+  {
+    id: 'shadcn-zinc-blue',
+    label: 'Zinc Blue',
+    description: 'Zinc escuro com azul royal',
+    category: 'shadcn',
+    isDark: true,
+    tokens: {
+      bg: '#09090b',
+      card: '#18181b',
+      border: '#27272a',
+      muted: '#27272a',
+      mutedFg: '#a1a1aa',
+      fg: '#f4f4f5',
+      primary: '#3b82f6',
+      primaryFg: '#ffffff',
+      ring: '#3b82f6',
+    },
+  },
+  {
+    id: 'shadcn-stone-amber',
+    label: 'Stone Amber',
+    description: 'Stone quente com âmbar dourado',
+    category: 'shadcn',
+    isDark: true,
+    tokens: {
+      bg: '#0c0a09',
+      card: '#1c1917',
+      border: '#292524',
+      muted: '#292524',
+      mutedFg: '#a8a29e',
+      fg: '#f5f5f4',
+      primary: '#f59e0b',
+      primaryFg: '#0c0a09',
+      ring: '#f59e0b',
+    },
+  },
+  {
+    id: 'shadcn-slate-emerald',
+    label: 'Slate Emerald',
+    description: 'Slate frio com verde esmeralda',
+    category: 'shadcn',
+    isDark: true,
+    tokens: {
+      bg: '#0a0d10',
+      card: '#141920',
+      border: '#202936',
+      muted: '#202936',
+      mutedFg: '#9daab9',
+      fg: '#f4f7fa',
+      primary: '#10b981',
+      primaryFg: '#042f2e',
+      ring: '#10b981',
+    },
+  },
+  {
+    id: 'shadcn-mauve-violet',
+    label: 'Mauve Violet',
+    description: 'Ardósia violeta com destaque lilás',
+    category: 'shadcn',
+    isDark: true,
+    tokens: {
+      bg: '#0d0b12',
+      card: '#181522',
+      border: '#282338',
+      muted: '#282338',
+      mutedFg: '#a69fb7',
+      fg: '#f5f3fa',
+      primary: '#8b5cf6',
+      primaryFg: '#ffffff',
+      ring: '#8b5cf6',
+    },
+  },
+  {
+    id: 'shadcn-light',
+    label: 'Neutral Light',
+    description: 'Padrão claro minimalista',
+    category: 'shadcn',
+    isDark: false,
+    tokens: {
+      bg: '#ffffff',
+      card: '#fafafa',
+      border: '#e5e5e5',
+      muted: '#f5f5f5',
+      mutedFg: '#525252',
+      fg: '#0a0a0a',
+      primary: '#171717',
+      primaryFg: '#fafafa',
+      ring: '#525252',
+    },
+  },
+];
+
+function loadInitialThemePreset(): string | null {
+  if (typeof window === 'undefined') return null;
+  const saved = localStorage.getItem(STORAGE_THEME_PRESET_KEY);
+  if (saved && THEME_PRESETS.some((p) => p.id === saved)) {
+    return saved;
+  }
+  return null;
+}
+
 export const themeStore = writable<ThemeMode>(loadInitialTheme());
+export const themePresetStore = writable<string | null>(loadInitialThemePreset());
 export const baseColorStore = writable<BaseColor>(loadInitialBaseColor());
 export const neutralFamilyStore = baseColorStore; // alias
 export const accentThemeStore = writable<AccentTheme>(loadInitialAccentTheme());
@@ -486,13 +846,64 @@ export function applyAccentTheme(theme: AccentTheme, isDark = true) {
   }
 }
 
+export function applyThemePreset(preset: ThemePreset) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-theme-preset', preset.id);
+
+  if (preset.isDark) {
+    root.classList.add('dark');
+    root.setAttribute('data-theme', 'dark');
+  } else {
+    root.classList.remove('dark');
+    root.setAttribute('data-theme', 'light');
+  }
+
+  const t = preset.tokens;
+  root.style.setProperty('--background', t.bg);
+  root.style.setProperty('--card', t.card);
+  root.style.setProperty('--card-foreground', t.fg);
+  root.style.setProperty('--popover', t.card);
+  root.style.setProperty('--popover-foreground', t.fg);
+  root.style.setProperty('--secondary', t.muted);
+  root.style.setProperty('--secondary-foreground', t.fg);
+  root.style.setProperty('--muted', t.muted);
+  root.style.setProperty('--muted-foreground', t.mutedFg);
+  root.style.setProperty('--accent', t.muted);
+  root.style.setProperty('--accent-foreground', t.fg);
+  root.style.setProperty('--border', t.border);
+  root.style.setProperty('--input', t.border);
+  root.style.setProperty('--foreground', t.fg);
+  root.style.setProperty('--primary', t.primary);
+  root.style.setProperty('--primary-foreground', t.primaryFg);
+  root.style.setProperty('--ring', t.ring);
+  root.style.setProperty('--destructive', preset.isDark ? '#dc2626' : '#b91c1c');
+  root.style.setProperty('--destructive-foreground', '#ffffff');
+}
+
+export function setThemePreset(presetId: string) {
+  const preset = THEME_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_THEME_PRESET_KEY, preset.id);
+    localStorage.setItem(STORAGE_THEME_KEY, preset.isDark ? 'dark' : 'light');
+  }
+  themePresetStore.set(preset.id);
+  themeStore.set(preset.isDark ? 'dark' : 'light');
+  applyThemePreset(preset);
+}
+
 export function setBaseColor(color: BaseColor) {
   if (typeof window !== 'undefined') {
     localStorage.setItem(STORAGE_BASE_COLOR_KEY, color);
+    localStorage.removeItem(STORAGE_THEME_PRESET_KEY);
+    document.documentElement.removeAttribute('data-theme-preset');
   }
+  themePresetStore.set(null);
   baseColorStore.set(color);
   const isDark = document.documentElement.classList.contains('dark');
   applyBaseColor(color, isDark);
+  applyAccentTheme(loadInitialAccentTheme(), isDark);
 }
 
 export function setNeutralFamily(family: NeutralFamily) {
@@ -506,9 +917,13 @@ export function applyNeutralFamily(family: NeutralFamily, isDark = true) {
 export function setAccentTheme(theme: AccentTheme) {
   if (typeof window !== 'undefined') {
     localStorage.setItem(STORAGE_ACCENT_THEME_KEY, theme);
+    localStorage.removeItem(STORAGE_THEME_PRESET_KEY);
+    document.documentElement.removeAttribute('data-theme-preset');
   }
+  themePresetStore.set(null);
   accentThemeStore.set(theme);
   const isDark = document.documentElement.classList.contains('dark');
+  applyBaseColor(loadInitialBaseColor(), isDark);
   applyAccentTheme(theme, isDark);
 }
 
@@ -551,6 +966,14 @@ export function applyTheme(mode: ThemeMode) {
 
 export function initAppTheme() {
   if (typeof window === 'undefined') return;
+  const presetId = loadInitialThemePreset();
+  if (presetId) {
+    const preset = THEME_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      applyThemePreset(preset);
+      return;
+    }
+  }
   const theme = loadInitialTheme();
   applyTheme(theme);
 }
@@ -558,7 +981,10 @@ export function initAppTheme() {
 export function setTheme(mode: ThemeMode) {
   if (typeof window !== 'undefined') {
     localStorage.setItem(STORAGE_THEME_KEY, mode);
+    localStorage.removeItem(STORAGE_THEME_PRESET_KEY);
+    document.documentElement.removeAttribute('data-theme-preset');
   }
+  themePresetStore.set(null);
   themeStore.set(mode);
   applyTheme(mode);
 }

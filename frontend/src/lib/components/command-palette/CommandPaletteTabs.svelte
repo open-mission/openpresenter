@@ -59,8 +59,8 @@
   }
 </script>
 
-<div class="flex items-center gap-1 overflow-x-auto rounded-lg border border-border bg-muted/50 p-0.5">
-  <div bind:this={tablistElement} role="tablist" aria-label="Escopo da busca global" class="flex items-center gap-0.5">
+<div class="flex items-center gap-0 overflow-x-auto rounded-none border border-border bg-muted/50 p-0">
+  <div bind:this={tablistElement} role="tablist" aria-label="Escopo da busca global" class="flex items-center gap-0">
     {#each COMMAND_TABS as tab, index (tab)}
       {@const Icon = icons[tab]}
       {@const count = countFor(tab)}
@@ -75,7 +75,7 @@
         title={`${labels[tab]} (Ctrl+${index + 1})`}
         onclick={() => onselect(tab)}
         onkeydown={(event) => handleKeydown(event, index)}
-        class="flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {tabClasses(
+        class="flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-none px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {tabClasses(
           tab,
           isActive
         )}"

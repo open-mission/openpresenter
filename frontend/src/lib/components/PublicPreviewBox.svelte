@@ -14,6 +14,7 @@
     type ResolvedBackground,
   } from '$lib/backgrounds';
   import { backgroundStylesStore } from '$lib/displaySettings';
+  import { fontStackFor } from '$lib/fonts';
   import { autoScale } from '$lib/autoScale';
   import { Clock, Hourglass, Volume2 } from 'lucide-svelte';
 
@@ -129,7 +130,9 @@
   );
 
   const resolvedBg = $derived(
-    resolvedWallpaper ?? resolveBackground(wallpaperPath, $backgroundStylesStore)
+    activeMedia?.kind === 'timer' && activeMedia.lower_image_url
+      ? resolveBackground(activeMedia.lower_image_url, $backgroundStylesStore)
+      : (resolvedWallpaper ?? resolveBackground(wallpaperPath, $backgroundStylesStore))
   );
   const activeTextColor = $derived(resolvedBg.textColor || '#ffffff');
   const wallpaperFit = $derived(publicSettings?.wallpaper_fit || wallpaperMode || 'contain');
@@ -137,7 +140,10 @@
   const marginTop = $derived(Number(publicSettings?.margin_top ?? 32));
   const marginBottom = $derived(Number(publicSettings?.margin_bottom ?? 32));
   const marginHorizontal = $derived(Number(publicSettings?.margin_horizontal ?? 48));
-  const applyMargins = $derived(!isImageMedia || !publicSettings.ignore_margins_for_media);
+  const applyMargins = $derived(
+    (!isImageMedia || !publicSettings.ignore_margins_for_media) &&
+    !(isSchedule && activeSlide?.lower_content)
+  );
 
   const imageFitClass = $derived.by(() => {
     switch (publicSettings.image_fit) {
@@ -185,6 +191,8 @@
     }
   });
 
+  const presentationFontStack = $derived(fontStackFor(publicSettings?.presentation_font_family));
+
   function getScriptureInfo(label: string | undefined, artistOrRef: string | undefined) {
     let ref = label || activeMedia?.title || 'Bíblia';
     const version = artistOrRef?.trim() || '';
@@ -197,11 +205,11 @@
 
 <div
   bind:clientWidth={containerWidth}
-  class="w-full aspect-video rounded-lg bg-black border border-neutral-800 flex flex-col items-center justify-center relative overflow-hidden shadow-inner select-none font-sans"
+  class="w-full aspect-video rounded-none bg-black border border-neutral-800 flex flex-col items-center justify-center relative overflow-hidden shadow-inner select-none font-sans"
 >
   <!-- Canvas Virtual 1920x1080 Espelhado 1:1 via CSS Transform -->
   <div
-    style="width: 1920px; height: 1080px; transform: scale({scale}); transform-origin: top left; position: absolute; top: 0; left: 0; pointer-events: none;"
+    style="width: 1920px; height: 1080px; transform: scale({scale}); transform-origin: top left; position: absolute; top: 0; left: 0; pointer-events: none;{presentationFontStack ? ` font-family: ${presentationFontStack};` : ''}"
     class="relative bg-black text-white overflow-hidden flex items-center justify-center select-none"
   >
     {#if displayMode === 'blackout'}
@@ -382,6 +390,15 @@
               <!-- Modo limpo padrão de áudio: tela limpa com papel de parede -->
               <div class="w-full flex-1 h-full min-h-0 min-w-0"></div>
             {/if}
+          {:else if isSchedule && activeSlide.lower_content}
+            <!-- Agenda com arte/convite em tela cheia no Public (texto permanece no Stage) -->
+            <div class="absolute inset-0 w-full h-full flex items-center justify-center bg-black overflow-hidden">
+              <img
+                src={resolveMediaUrl(activeSlide.lower_content)}
+                alt={activeSlide.label || 'Agenda'}
+                class="w-full h-full {publicSettings.image_fit === 'contain' ? 'object-contain' : publicSettings.image_fit === 'fill' ? 'object-fill' : 'object-cover'}"
+              />
+            </div>
           {:else if isSchedule}
             <!-- Agenda / Programação de Cultos e Festividades -->
             {@const ev = parseScheduleContent(activeSlide.label, activeSlide.content)}
@@ -542,7 +559,7 @@
   </div>
 
   <!-- Indicador 16:9 discreto -->
-  <span class="absolute top-1.5 right-1.5 text-[11px] leading-none text-neutral-200 bg-black/75 border border-white/15 px-1.5 py-0.5 rounded font-mono pointer-events-none z-20">
+  <span class="absolute top-1.5 right-1.5 text-[11px] leading-none text-neutral-200 bg-black/75 border border-white/15 px-1.5 py-0.5 rounded-none font-mono pointer-events-none z-20">
     16:9
   </span>
 </div>

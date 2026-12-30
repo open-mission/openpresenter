@@ -44,12 +44,25 @@
     --border: #262626;
     --input: #262626;
     --ring: #a3a3a3;
-    --radius: 0.5rem;
+    --radius: 0px;
+  }
+
+  * {
+    border-color: var(--border);
   }
 }
 
-* {
-  border-color: var(--border);
+button:not(.rounded-full),
+input:not([type="checkbox"]):not([type="radio"]):not(.rounded-full),
+select:not(.rounded-full),
+textarea:not(.rounded-full) {
+  border-radius: 0;
+}
+
+/* Estética Bento flat (cantos retos) em todas as abas de Configurações e diálogos planos */
+[data-settings-shell="true"] [class*="rounded"]:not(.rounded-full),
+[data-flat-dialog="true"] [class*="rounded"]:not(.rounded-full) {
+  border-radius: 0 !important;
 }
 
 html,

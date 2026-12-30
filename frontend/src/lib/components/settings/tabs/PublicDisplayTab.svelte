@@ -52,21 +52,21 @@
   ];
 </script>
 
-<div class="space-y-6 max-w-4xl">
-  <div>
+<div class="space-y-4">
+  <div class="border border-border bg-card p-4">
     <h3 class="text-sm font-semibold text-foreground">Configuração da Projeção Pública</h3>
     <p class="text-xs text-muted-foreground mt-0.5">
       Personalize de forma independente o comportamento de letras de louvor, textos bíblicos, agenda e margens seguras.
     </p>
   </div>
 
-  <!-- Sub-navegação da Projeção Pública -->
+  <!-- Sub-navegação da Projeção Pública (Bento bar sem gaps) -->
   <div
-    class="p-1 bg-muted/50 rounded-xl border border-border grid grid-cols-2 sm:grid-cols-5 gap-1"
+    class="p-0 bg-muted/40 rounded-none border border-border grid grid-cols-2 sm:grid-cols-5 gap-0"
     role="tablist"
     aria-label="Subseções da Tela Pública"
   >
-    {#each sectionTabs as sec}
+    {#each sectionTabs as sec, i}
       {@const Icon = sec.icon}
       {@const active = publicSection === sec.id}
       <button
@@ -74,9 +74,9 @@
         role="tab"
         aria-selected={active}
         onclick={() => (publicSection = sec.id)}
-        class="min-h-8 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {active
-          ? 'bg-primary text-primary-foreground shadow-xs'
-          : 'text-muted-foreground hover:text-foreground hover:bg-background/60'}"
+        class="min-h-9 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-none text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {i > 0 ? 'sm:border-l border-border' : ''} {active
+          ? 'bg-primary text-primary-foreground'
+          : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'}"
       >
         <Icon size={13} />
         <span>{sec.label}</span>
@@ -85,22 +85,24 @@
   </div>
 
   {#if publicSection === 'lyrics'}
-    <div class="space-y-4">
-      <div class="p-3.5 rounded-xl border border-border bg-card space-y-3">
+    <!-- Bento Grid Japonês: 12 colunas sem gaps, bordas finas e cantos retos -->
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-0 border border-border bg-card">
+      <!-- Bloco 1: Alinhamento Padrão (5 cols) -->
+      <div class="md:col-span-5 p-4 border-b md:border-r border-border flex flex-col justify-between gap-4">
         <div class="text-xs font-semibold text-foreground flex items-center gap-2">
           <Sliders size={14} class="text-primary" />
           Alinhamento Padrão das Letras
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <div class="space-y-3">
           <div class="space-y-1.5">
-            <span class="text-[11px] text-muted-foreground block">Horizontal</span>
-            <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Alinhamento horizontal das letras">
+            <span class="text-[11px] uppercase tracking-wider text-muted-foreground block">Horizontal</span>
+            <div class="grid grid-cols-4 gap-0 border border-border" role="radiogroup" aria-label="Alinhamento horizontal das letras">
               {#each [
                 { id: 'left', label: 'Esq' },
                 { id: 'center', label: 'Centro' },
                 { id: 'right', label: 'Dir' },
                 { id: 'justify', label: 'Just' },
-              ] as opt}
+              ] as opt, i}
                 {@const active = (localPublic.lyrics_align_h || 'center') === opt.id}
                 <button
                   type="button"
@@ -108,9 +110,9 @@
                   aria-checked={active}
                   onclick={() =>
                     patchPublic({ lyrics_align_h: opt.id as PublicDisplaySettings['lyrics_align_h'] })}
-                  class="min-h-7 py-1 px-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {active
-                    ? 'bg-primary text-primary-foreground font-bold border-primary'
-                    : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
+                  class="min-h-8 py-1 px-1.5 rounded-none text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {i > 0 ? 'border-l border-border' : ''} {active
+                    ? 'bg-primary text-primary-foreground font-bold'
+                    : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted/60'}"
                 >
                   {opt.label}
                 </button>
@@ -119,13 +121,13 @@
           </div>
 
           <div class="space-y-1.5">
-            <span class="text-[11px] text-muted-foreground block">Vertical</span>
-            <div class="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Alinhamento vertical das letras">
+            <span class="text-[11px] uppercase tracking-wider text-muted-foreground block">Vertical</span>
+            <div class="grid grid-cols-3 gap-0 border border-border" role="radiogroup" aria-label="Alinhamento vertical das letras">
               {#each [
                 { id: 'top', label: 'Topo' },
                 { id: 'center', label: 'Centro' },
                 { id: 'bottom', label: 'Base' },
-              ] as opt}
+              ] as opt, i}
                 {@const active = (localPublic.lyrics_align_v || 'center') === opt.id}
                 <button
                   type="button"
@@ -133,9 +135,9 @@
                   aria-checked={active}
                   onclick={() =>
                     patchPublic({ lyrics_align_v: opt.id as PublicDisplaySettings['lyrics_align_v'] })}
-                  class="min-h-7 py-1 px-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {active
-                    ? 'bg-primary text-primary-foreground font-bold border-primary'
-                    : 'bg-background border-border text-muted-foreground hover:text-foreground'}"
+                  class="min-h-8 py-1 px-1.5 rounded-none text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {i > 0 ? 'border-l border-border' : ''} {active
+                    ? 'bg-primary text-primary-foreground font-bold'
+                    : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted/60'}"
                 >
                   {opt.label}
                 </button>
@@ -145,7 +147,8 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card space-y-3">
+      <!-- Bloco 2: Auto-scale (7 cols) -->
+      <div class="md:col-span-7 p-4 border-b border-border flex flex-col justify-between gap-4 bg-muted/15">
         <div>
           <div class="text-xs font-semibold text-foreground flex items-center gap-2">
             <Type size={14} class="text-primary" />
@@ -155,7 +158,7 @@
             O tamanho da fonte se adapta automaticamente ao volume do texto de cada estrofe.
           </p>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <SettingsRangeField
             id="pub-lyrics-max-font"
             label="Tamanho Máximo (Alvo)"
@@ -180,55 +183,64 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card flex items-center justify-between gap-4">
+      <!-- Bloco 3: Preencher Espaço (4 cols) -->
+      <div class="md:col-span-4 p-4 border-b md:border-b-0 md:border-r border-border flex flex-col justify-between gap-3">
         <div>
-          <div class="text-xs font-semibold text-foreground flex items-center gap-2">
-            <Maximize2 size={14} class="text-primary" />
-            Preencher o Máximo de Espaço nas Letras
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <Maximize2 size={14} class="text-primary shrink-0" />
+              <span>Preencher Espaço</span>
+            </div>
+            <SettingsToggle
+              checked={Boolean(localPublic.fill_space)}
+              ariaLabel="Alternar preenchimento máximo de espaço nas letras"
+              onToggle={() => patchPublic({ fill_space: !localPublic.fill_space })}
+            />
           </div>
-          <p class="text-[11px] text-muted-foreground mt-0.5">
+          <p class="text-[11px] text-muted-foreground leading-relaxed">
             Amplia as letras para preencher a tela, garantindo alta legibilidade no fundo do templo.
           </p>
         </div>
-        <SettingsToggle
-          checked={Boolean(localPublic.fill_space)}
-          ariaLabel="Alternar preenchimento máximo de espaço nas letras"
-          onToggle={() => patchPublic({ fill_space: !localPublic.fill_space })}
-        />
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card flex items-center justify-between gap-4">
+      <!-- Bloco 4: Quebra de Linhas (4 cols) -->
+      <div class="md:col-span-4 p-4 border-b md:border-b-0 md:border-r border-border flex flex-col justify-between gap-3 bg-muted/15">
         <div>
-          <div class="text-xs font-semibold text-foreground flex items-center gap-2">
-            <Type size={14} class="text-primary" />
-            Permitir Quebra de Linhas Longas (Word Wrap)
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <Type size={14} class="text-primary shrink-0" />
+              <span>Word Wrap</span>
+            </div>
+            <SettingsToggle
+              checked={Boolean(localPublic.word_wrap)}
+              ariaLabel="Alternar quebra de linhas longas"
+              onToggle={() => patchPublic({ word_wrap: !localPublic.word_wrap })}
+            />
           </div>
-          <p class="text-[11px] text-muted-foreground mt-0.5">
-            Se desativado, o texto preserva os versos originais em linha única e o auto-scale reduz a fonte para caber sem reticências (...).
+          <p class="text-[11px] text-muted-foreground leading-relaxed">
+            Se desativado, preserva os versos originais em linha única e o auto-scale reduz a fonte sem reticências.
           </p>
         </div>
-        <SettingsToggle
-          checked={Boolean(localPublic.word_wrap)}
-          ariaLabel="Alternar quebra de linhas longas"
-          onToggle={() => patchPublic({ word_wrap: !localPublic.word_wrap })}
-        />
       </div>
 
-      <div class="p-3.5 rounded-xl border border-border bg-card flex items-center justify-between gap-4">
+      <!-- Bloco 5: Metadados do Louvor (4 cols) -->
+      <div class="md:col-span-4 p-4 flex flex-col justify-between gap-3">
         <div>
-          <div class="text-xs font-semibold text-foreground flex items-center gap-2">
-            <Info size={14} class="text-primary" />
-            Exibir Metadados do Louvor
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <Info size={14} class="text-primary shrink-0" />
+              <span>Metadados do Louvor</span>
+            </div>
+            <SettingsToggle
+              checked={Boolean(localPublic.show_metadata)}
+              ariaLabel="Alternar exibição de metadados do louvor"
+              onToggle={() => patchPublic({ show_metadata: !localPublic.show_metadata })}
+            />
           </div>
-          <p class="text-[11px] text-muted-foreground mt-0.5">
-            Exibe o título da música e artista/compositor em uma legenda discreta no rodapé da projeção pública.
+          <p class="text-[11px] text-muted-foreground leading-relaxed">
+            Exibe título da música e artista/compositor em legenda discreta no rodapé da projeção pública.
           </p>
         </div>
-        <SettingsToggle
-          checked={Boolean(localPublic.show_metadata)}
-          ariaLabel="Alternar exibição de metadados do louvor"
-          onToggle={() => patchPublic({ show_metadata: !localPublic.show_metadata })}
-        />
       </div>
     </div>
   {:else if publicSection === 'scripture'}

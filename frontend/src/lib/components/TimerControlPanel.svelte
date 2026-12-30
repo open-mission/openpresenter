@@ -127,14 +127,14 @@
 </script>
 
 <!-- SEÇÃO 1: CRONÔMETRO -->
-<div class="p-3 border-b border-border {isTimerCollapsed ? 'py-2' : 'space-y-2.5'} bg-card/30 shrink-0 transition-all">
+<div class="border-b border-border {isTimerCollapsed ? 'p-0' : 'p-3 space-y-2.5'} bg-card/30 shrink-0 transition-all">
   <!-- Cabeçalho do Cronômetro com Toggle de Recolher -->
-  <div class="flex items-center justify-between gap-2">
+  <div class="flex items-stretch justify-between gap-0 {isTimerCollapsed ? 'h-10' : 'gap-2 items-center'}">
     <button
       type="button"
       onclick={toggleTimerCollapse}
       aria-expanded={!isTimerCollapsed}
-      class="min-h-7 px-1 -ml-1 flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="{isTimerCollapsed ? 'flex-1 h-full px-3' : 'min-h-7 px-1 -ml-1'} flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-primary transition-colors cursor-pointer select-none group rounded-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       title={isTimerCollapsed ? 'Expandir painel do cronômetro' : 'Recolher painel do cronômetro'}
     >
       <TimerIcon size={14} class="text-emerald-700 dark:text-emerald-400 group-hover:text-primary transition-colors" />
@@ -142,16 +142,16 @@
       <ChevronDown size={13} class="text-muted-foreground group-hover:text-foreground transition-transform duration-200 {isTimerCollapsed ? '-rotate-90' : ''}" />
     </button>
 
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-stretch gap-1.5 shrink-0">
       {#if isTimerCollapsed}
         <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold {isOvertime
+          class="h-full inline-flex items-center gap-1.5 px-3 rounded-none text-xs font-mono font-bold border-l border-border {isOvertime
             ? 'bg-red-500/15 text-red-700 dark:text-red-300'
             : timer.running
               ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
               : 'bg-muted text-foreground'}"
         >
-          <TimerIcon size={11} />
+          <TimerIcon size={12} />
           <span>{formattedRemaining.text}</span>
         </span>
       {:else}

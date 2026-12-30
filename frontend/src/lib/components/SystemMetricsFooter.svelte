@@ -362,7 +362,7 @@
   >
     <div
       bind:this={dialogEl}
-      class="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl p-6 text-foreground space-y-5 focus:outline-none"
+      class="w-full max-w-2xl rounded-none border border-border bg-card shadow-2xl p-0 text-foreground focus:outline-none overflow-hidden"
       onclick={(e) => e.stopPropagation()}
       onkeydown={handleDialogKeydown}
       role="dialog"
@@ -371,10 +371,10 @@
       tabindex="-1"
     >
       <!-- Cabeçalho -->
-      <div class="flex items-center justify-between pb-3 border-b border-border">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/30">
         <div class="flex items-center gap-2.5">
           <div
-            class="w-8 h-8 rounded-lg {fetchError
+            class="w-8 h-8 rounded-none {fetchError
               ? 'bg-red-500/15 border-red-500/30 text-red-700 dark:text-red-400'
               : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-400'} border flex items-center justify-center"
           >
@@ -398,14 +398,14 @@
           type="button"
           onclick={closeDetails}
           aria-label="Fechar telemetria do sistema"
-          class="w-7 h-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors cursor-pointer"
+          class="w-8 h-8 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors cursor-pointer"
         >
           <X size={15} />
         </button>
       </div>
 
       {#if fetchError}
-        <div class="p-4 rounded-xl bg-red-500/10 border border-red-500/30 space-y-3 text-xs">
+        <div class="p-4 rounded-none bg-red-500/10 border-b border-red-500/30 space-y-3 text-xs">
           <div class="flex items-start gap-2.5 text-red-700 dark:text-red-300">
             <AlertTriangle size={16} class="shrink-0 mt-0.5" />
             <div class="space-y-1">
@@ -420,7 +420,7 @@
               type="button"
               onclick={handleManualRetry}
               disabled={isRetrying}
-              class="min-h-8 px-3 py-1.5 rounded-lg bg-muted hover:bg-muted/80 border border-border text-foreground font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              class="min-h-8 px-3 py-1.5 rounded-none bg-muted hover:bg-muted/80 border border-border text-foreground font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw size={13} class={isRetrying ? 'animate-spin' : ''} />
               <span>{isRetrying ? 'Tentando...' : 'Tentar novamente'}</span>
@@ -428,14 +428,14 @@
           </div>
         </div>
       {:else if metrics}
-        <!-- Grid de Cards de Recursos -->
-        <div class="grid grid-cols-2 gap-3.5">
+        <!-- Bento Grid de Recursos (sem gaps, cantos retos) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
           <!-- Card OpenPresenter (Processo) -->
-          <div class="p-3.5 rounded-xl bg-muted/40 border border-border space-y-2">
-            <span class="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
+          <div class="p-4 border-b sm:border-r border-border bg-card space-y-2.5">
+            <span class="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider block">
               Processo OpenPresenter
             </span>
-            <div class="space-y-1 text-xs">
+            <div class="space-y-1.5 text-xs">
               <div class="flex justify-between">
                 <span class="text-muted-foreground">Memória Física:</span>
                 <span class="font-mono font-bold text-foreground">{metrics.process_memory_mb} MB</span>
@@ -452,11 +452,11 @@
           </div>
 
           <!-- Card Computador (Sistema Host) -->
-          <div class="p-3.5 rounded-xl bg-muted/40 border border-border space-y-2">
-            <span class="text-[11px] font-bold text-primary uppercase tracking-wider">
+          <div class="p-4 border-b border-border bg-card space-y-2.5">
+            <span class="text-[11px] font-bold text-primary uppercase tracking-wider block">
               Sistema Operacional (Host)
             </span>
-            <div class="space-y-1 text-xs">
+            <div class="space-y-1.5 text-xs">
               <div class="flex justify-between">
                 <span class="text-muted-foreground">CPU Total:</span>
                 <span class="font-mono font-bold text-foreground">{metrics.system_cpu_percent}%</span>
@@ -473,123 +473,98 @@
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- Barras de Carga do Sistema -->
-        <div class="p-4 rounded-xl bg-muted/40 border border-border space-y-3">
-          <!-- Barra CPU -->
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-foreground font-medium flex items-center gap-1.5">
-                <Cpu size={13} class={cpuColor} />
-                Carga de CPU Global
-              </span>
-              <span class="font-mono font-bold {cpuColor}">
-                {metrics.system_cpu_percent}%
-              </span>
+          <!-- Barras de Carga do Sistema (span 2) -->
+          <div class="sm:col-span-2 p-4 border-b border-border bg-muted/20 space-y-3">
+            <!-- Barra CPU -->
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-foreground font-medium flex items-center gap-1.5">
+                  <Cpu size={13} class={cpuColor} />
+                  Carga de CPU Global
+                </span>
+                <span class="font-mono font-bold {cpuColor}">
+                  {metrics.system_cpu_percent}%
+                </span>
+              </div>
+              <div class="w-full h-2 rounded-none bg-muted overflow-hidden">
+                <div
+                  class="h-full rounded-none transition-all duration-300 {metrics.system_cpu_percent >= 85 ? 'bg-red-500' : metrics.system_cpu_percent >= 60 ? 'bg-amber-500' : 'bg-emerald-500'}"
+                  style="width: {Math.min(metrics.system_cpu_percent, 100)}%"
+                ></div>
+              </div>
             </div>
-            <div class="w-full h-2 rounded-full bg-muted overflow-hidden">
+
+            <!-- Barra RAM -->
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-foreground font-medium flex items-center gap-1.5">
+                  <Activity size={13} class={ramColor} />
+                  Ocupação da Memória RAM
+                </span>
+                <span class="font-mono font-bold {ramColor}">
+                  {metrics.system_memory_percent}%
+                </span>
+              </div>
+              <div class="w-full h-2 rounded-none bg-muted overflow-hidden">
+                <div
+                  class="h-full rounded-none transition-all duration-300 {metrics.system_memory_percent >= 90 ? 'bg-red-500' : metrics.system_memory_percent >= 75 ? 'bg-amber-500' : 'bg-emerald-500'}"
+                  style="width: {Math.min(metrics.system_memory_percent, 100)}%"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Placa de Vídeo (GPU) -->
+          <div class="p-4 border-b sm:border-b-0 sm:border-r border-border bg-card flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
               <div
-                class="h-full rounded-full transition-all duration-300 {metrics.system_cpu_percent >= 85 ? 'bg-red-500' : metrics.system_cpu_percent >= 60 ? 'bg-amber-500' : 'bg-emerald-500'}"
-                style="width: {Math.min(metrics.system_cpu_percent, 100)}%"
-              ></div>
+                class="w-7 h-7 rounded-none bg-purple-500/15 border border-purple-500/30 text-purple-700 dark:text-purple-400 flex items-center justify-center shrink-0"
+              >
+                <Layers size={14} />
+              </div>
+              <div class="min-w-0">
+                <span class="text-[11px] font-bold text-purple-700 dark:text-purple-400 uppercase tracking-wider block">
+                  GPU
+                </span>
+                <span class="text-xs font-semibold text-foreground truncate block">
+                  {metrics.gpu_model || 'GPU Integrada'}
+                </span>
+              </div>
             </div>
+
+            {#if metrics.gpu_usage_percent != null}
+              <div class="text-right shrink-0">
+                <span class="text-[11px] text-muted-foreground block">Uso</span>
+                <span class="font-mono text-xs font-bold text-purple-700 dark:text-purple-400">
+                  {metrics.gpu_usage_percent}%
+                </span>
+              </div>
+            {:else if metrics.gpu_memory_used_mb != null}
+              <div class="text-right shrink-0">
+                <span class="text-[11px] text-muted-foreground block">VRAM</span>
+                <span class="font-mono text-xs font-bold text-purple-700 dark:text-purple-400">
+                  {formatGigabytes(metrics.gpu_memory_used_mb)} / {formatGigabytes(metrics.gpu_memory_total_mb || 0)} GB
+                </span>
+              </div>
+            {:else}
+              <span class="text-[11px] text-muted-foreground font-mono shrink-0">Ativa</span>
+            {/if}
           </div>
 
-          <!-- Barra RAM -->
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-foreground font-medium flex items-center gap-1.5">
-                <Activity size={13} class={ramColor} />
-                Ocupação da Memória RAM
-              </span>
-              <span class="font-mono font-bold {ramColor}">
-                {metrics.system_memory_percent}%
-              </span>
-            </div>
-            <div class="w-full h-2 rounded-full bg-muted overflow-hidden">
-              <div
-                class="h-full rounded-full transition-all duration-300 {metrics.system_memory_percent >= 90 ? 'bg-red-500' : metrics.system_memory_percent >= 75 ? 'bg-amber-500' : 'bg-emerald-500'}"
-                style="width: {Math.min(metrics.system_memory_percent, 100)}%"
-              ></div>
-            </div>
+          <!-- Dica de Saúde -->
+          <div class="flex items-start gap-2.5 p-4 bg-muted/20 text-[11px] text-muted-foreground">
+            <CheckCircle2 size={15} class="text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <p class="leading-relaxed">
+              Memória gerenciada de forma nativa e enxuta via Rust, mantendo o consumo baixo mesmo durante projeções intensivas.
+            </p>
           </div>
-        </div>
-
-        <!-- Placa de Vídeo (GPU) -->
-        <div class="p-3.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between">
-          <div class="flex items-center gap-2.5">
-            <div
-              class="w-7 h-7 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-700 dark:text-purple-400 flex items-center justify-center shrink-0"
-            >
-              <Layers size={14} />
-            </div>
-            <div>
-              <span class="text-[11px] font-bold text-purple-700 dark:text-purple-400 uppercase tracking-wider block">
-                Processador Gráfico (GPU)
-              </span>
-              <span class="text-xs font-semibold text-foreground">
-                {metrics.gpu_model || 'GPU Integrada do Sistema'}
-              </span>
-            </div>
-          </div>
-
-          {#if metrics.gpu_usage_percent != null}
-            <div class="text-right">
-              <span class="text-[11px] text-muted-foreground block">Uso da GPU</span>
-              <span class="font-mono text-xs font-bold text-purple-700 dark:text-purple-400">
-                {metrics.gpu_usage_percent}%
-              </span>
-            </div>
-          {:else if metrics.gpu_memory_used_mb != null}
-            <div class="text-right">
-              <span class="text-[11px] text-muted-foreground block">VRAM</span>
-              <span class="font-mono text-xs font-bold text-purple-700 dark:text-purple-400">
-                {formatGigabytes(metrics.gpu_memory_used_mb)} / {formatGigabytes(metrics.gpu_memory_total_mb || 0)} GB
-              </span>
-            </div>
-          {:else}
-            <span class="text-[11px] text-muted-foreground font-mono">Renderização Ativa</span>
-          {/if}
-        </div>
-
-        <!-- Dica de Saúde -->
-        <div class="flex items-start gap-2.5 p-3 rounded-xl bg-muted/40 border border-border text-[11px] text-muted-foreground">
-          <CheckCircle2 size={15} class="text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-          <p class="leading-relaxed">
-            O OpenPresenter gerencia memória de forma nativa e enxuta via Rust, consumindo uma fração mínima dos recursos da sua máquina mesmo durante projeções intensivas.
-          </p>
         </div>
       {:else}
         <div class="py-8 text-center text-xs text-muted-foreground">
           Carregando telemetria do sistema...
         </div>
       {/if}
-
-      <!-- Rodapé do Diálogo -->
-      <div class="flex items-center justify-between pt-2 border-t border-border">
-        {#if onOpenSettingsAbout}
-          <button
-            type="button"
-            onclick={() => {
-              closeDetails();
-              onOpenSettingsAbout();
-            }}
-            class="min-h-8 px-3 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-          >
-            Sobre o OpenPresenter
-          </button>
-        {:else}
-          <span></span>
-        {/if}
-        <button
-          type="button"
-          onclick={closeDetails}
-          class="min-h-8 px-4 py-1.5 rounded-lg text-xs font-semibold bg-muted hover:bg-muted/80 border border-border text-foreground transition-colors cursor-pointer"
-        >
-          Entendido
-        </button>
-      </div>
     </div>
   </div>
 {/if}

@@ -5,7 +5,7 @@ import type { ScheduleEditorCallbacks } from './types';
 
 export class ScheduleEditorController {
   open = $state(false);
-  isMaximized = $state(false);
+  isMaximized = $state(true);
   title = $state('Programação Semanal');
   artistOrRef = $state('Agenda');
   events = $state<ScheduleEvent[]>([]);
@@ -37,6 +37,7 @@ export class ScheduleEditorController {
         time: ev.time.trim(),
         title: ev.title.trim(),
         details: (ev.details || '').trim(),
+        publicImageUrl: (ev.publicImageUrl || '').trim(),
       })),
     });
   }
@@ -82,6 +83,7 @@ export class ScheduleEditorController {
             time: time || '19h30',
             title: eventTitle || 'Culto de Celebração',
             details: details || '',
+            publicImageUrl: s.lower_content || undefined,
           };
         });
 
@@ -143,13 +145,31 @@ export class ScheduleEditorController {
   moveEvent(index: number, direction: 'up' | 'down') {
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
     if (targetIdx < 0 || targetIdx >= this.events.length) return;
+    this.reorderEvent(index, targetIdx);
+  }
 
+  reorderEvent(fromIndex: number, toIndex: number) {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= this.events.length ||
+      toIndex >= this.events.length
+    ) {
+      return;
+    }
     const copy = [...this.events];
-    const temp = copy[index];
-    copy[index] = copy[targetIdx];
-    copy[targetIdx] = temp;
+    const [moved] = copy.splice(fromIndex, 1);
+    copy.splice(toIndex, 0, moved);
     this.events = copy;
-    this.selectedEventIndex = targetIdx;
+    this.selectedEventIndex = toIndex;
+  }
+
+  setEventImage(index: number, url?: string) {
+    if (index < 0 || index >= this.events.length) return;
+    const copy = [...this.events];
+    copy[index] = { ...copy[index], publicImageUrl: url?.trim() || undefined };
+    this.events = copy;
   }
 
   selectEvent(index: number) {
@@ -192,6 +212,7 @@ export class ScheduleEditorController {
         content: parts.join('\n'),
         align_h: 'center',
         align_v: 'center',
+        lower_content: ev.publicImageUrl?.trim() || undefined,
       };
     });
 

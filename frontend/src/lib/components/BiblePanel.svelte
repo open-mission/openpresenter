@@ -907,11 +907,17 @@
             const target = e.currentTarget as HTMLSelectElement;
             handleVersionChange(target.value);
           }}
-          class="h-8 pl-8 pr-7 bg-background border border-input rounded-lg text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/60 appearance-none max-w-[190px]"
+          style="appearance: none; -webkit-appearance: none; -moz-appearance: none;"
+          class="h-8 leading-8 py-0 pl-8 pr-7 bg-background border border-input rounded-none text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/60 appearance-none whitespace-nowrap min-w-[78px]"
+          title={currentBible ? `${currentBible.abbreviation} — ${currentBible.name}` : 'Versão da Bíblia'}
         >
           {#each bibles as b (b.id)}
-            <option value={b.id} class="bg-popover text-popover-foreground">
-              {b.abbreviation} — {b.name}
+            <option
+              value={b.id}
+              title={`${b.abbreviation} — ${b.name}`}
+              class="bg-popover text-popover-foreground"
+            >
+              {b.abbreviation || b.name}
             </option>
           {/each}
         </select>
@@ -945,7 +951,7 @@
     </div>
 
     <!-- Campo de Busca Inteligente / Parser de Referências -->
-    <div class="flex-1 min-w-[220px] max-w-md flex items-center bg-background border border-input rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-primary/50 focus-within:border-primary/60 transition-all">
+    <div class="flex-1 min-w-[220px] max-w-md flex items-center bg-background border border-input rounded-none overflow-hidden focus-within:ring-2 focus-within:ring-primary/50 focus-within:border-primary/60 transition-all">
       <div class="pl-2.5 pr-1.5 flex items-center justify-center text-muted-foreground pointer-events-none">
         <Search size={13} />
       </div>
@@ -995,7 +1001,7 @@
       <div
         role="group"
         aria-label="Filtro por testamento"
-        class="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border text-[11px]"
+        class="flex items-center bg-muted/60 p-0.5 rounded-none border border-border text-[11px]"
       >
         <button
           type="button"
@@ -1028,13 +1034,13 @@
       <div
         role="group"
         aria-label="Modo de exibição dos livros"
-        class="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border text-[11px]"
+        class="flex items-center bg-muted/60 p-0.5 rounded-none border border-border text-[11px]"
       >
         <button
           type="button"
           onclick={() => (bookViewMode = 'names')}
           aria-pressed={bookViewMode === 'names'}
-          class="h-7 px-2 rounded transition-colors cursor-pointer {bookViewMode === 'names' ? 'bg-primary/15 text-primary font-bold shadow-xs' : 'text-muted-foreground hover:text-foreground'}"
+          class="h-7 px-2 rounded-none transition-colors cursor-pointer {bookViewMode === 'names' ? 'bg-primary/15 text-primary font-bold shadow-xs' : 'text-muted-foreground hover:text-foreground'}"
           title="Exibir nomes completos dos livros"
         >
           Nomes
@@ -1043,7 +1049,7 @@
           type="button"
           onclick={() => (bookViewMode = 'abbreviations')}
           aria-pressed={bookViewMode === 'abbreviations'}
-          class="h-7 px-2 rounded transition-colors cursor-pointer {bookViewMode === 'abbreviations' ? 'bg-primary/15 text-primary font-bold shadow-xs' : 'text-muted-foreground hover:text-foreground'}"
+          class="h-7 px-2 rounded-none transition-colors cursor-pointer {bookViewMode === 'abbreviations' ? 'bg-primary/15 text-primary font-bold shadow-xs' : 'text-muted-foreground hover:text-foreground'}"
           title="Exibir abreviações canônicas (ex: Gn, Ex, Mt)"
         >
           Siglas
@@ -1230,13 +1236,13 @@
         {currentBook.name} ({chapters.length})
       </div>
 
-      <div class="flex-1 overflow-y-auto p-1.5">
-        <div class="grid grid-cols-4 sm:grid-cols-5 gap-1">
+      <div class="flex-1 overflow-y-auto p-0">
+        <div class="grid grid-cols-4 sm:grid-cols-5 gap-0">
           {#each chapters as ch (ch)}
             <button
               type="button"
               onclick={() => handleSelectChapter(ch)}
-              class="h-8 rounded-md font-mono text-xs font-bold transition-all flex items-center justify-center cursor-pointer {ch === selectedChapter ? 'bg-primary text-primary-foreground shadow-sm ring-1 ring-primary/40' : 'bg-background border border-border text-foreground hover:bg-muted'}"
+              class="h-8 rounded-none font-mono text-xs font-bold transition-colors flex items-center justify-center cursor-pointer {ch === selectedChapter ? 'bg-primary text-primary-foreground z-10' : 'bg-background border border-border text-foreground hover:bg-muted'}"
             >
               {ch}
             </button>
@@ -1320,7 +1326,7 @@
             <p class="text-xs text-muted-foreground mt-0.5">Selecione outro livro ou capítulo ao lado</p>
           </div>
         {:else}
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pb-3">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-0 pb-0">
             {#each verses as v (`${selectedBibleId}-${v.book_id}-${v.chapter}-${v.verse}`)}
               {@const isSelected = selectedVerseNumbers.includes(v.verse)}
               {@const isLive =
@@ -1333,7 +1339,7 @@
 
               <article
                 id="verse-slide-{v.verse}"
-                class="rounded-xl border flex flex-col transition-all group {isLive ? 'border-emerald-500 bg-emerald-500/10 ring-2 ring-emerald-500/40' : isSelected ? 'border-primary bg-primary/10 ring-1 ring-primary/40' : 'border-border bg-card hover:bg-muted/40 hover:border-border'}"
+                class="rounded-none border flex flex-col transition-colors group relative {isLive ? 'z-10 border-emerald-500 bg-emerald-500/10' : isSelected ? 'z-10 border-sky-500 bg-sky-500/10' : 'border-border bg-card hover:bg-muted/40'}"
               >
                 <!-- Topo do Slide -->
                 <div class="flex items-center justify-between px-2.5 pt-2 pb-1.5 border-b border-border/50 text-xs shrink-0 gap-2">

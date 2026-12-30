@@ -73,7 +73,7 @@
     }}
   >
     <div
-      class="flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+      class="flex w-full max-w-2xl flex-col overflow-hidden rounded-none border border-border bg-popover text-popover-foreground shadow-2xl"
       role="dialog"
       aria-modal="true"
       aria-label="Paleta de comandos"
@@ -107,7 +107,7 @@
           role="tabpanel"
           aria-labelledby={tabId(tab)}
           hidden={palette.activeTab !== tab}
-          class="max-h-[min(60vh,34rem)] overflow-y-auto p-2"
+          class="max-h-[min(60vh,34rem)] overflow-y-auto p-0"
         >
           {#if palette.activeTab === tab}
             {#if tab === 'local'}

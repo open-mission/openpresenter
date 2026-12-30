@@ -478,6 +478,29 @@ fn build_openapi_spec() -> Value {
             "responses": { "200": { "description": "Vídeo salvo com sucesso." } }
           }
         },
+        "/api/media/fonts/upload": {
+          "post": {
+            "tags": ["Media"],
+            "summary": "Importar arquivo de fonte local (.ttf, .otf, .woff, .woff2)",
+            "description": "Salva o arquivo de fonte localmente em <media_dir>/fonts/ para uso 100% offline.",
+            "responses": { "200": { "description": "Fonte salva localmente com sucesso." } }
+          }
+        },
+        "/api/media/fonts/install-google": {
+          "post": {
+            "tags": ["Media"],
+            "summary": "Baixar e instalar uma Google Font localmente (offline)",
+            "description": "Baixa os arquivos .woff2 e gera um CSS local apontando para /api/media/files/fonts/ sem depender de CDN.",
+            "responses": { "200": { "description": "Fonte baixada e pronta para uso offline." } }
+          }
+        },
+        "/api/media/fonts/{filename}": {
+          "delete": {
+            "tags": ["Media"],
+            "summary": "Remover arquivo de fonte local",
+            "responses": { "204": { "description": "Arquivo removido." } }
+          }
+        },
         "/api/backup/export": {
           "get": {
             "tags": ["Backup"],
@@ -749,6 +772,27 @@ fn build_openapi_spec() -> Value {
             &["key"],
             "200",
         ),
+        (
+            "master",
+            "post",
+            "Desbloquear controle remoto com senha master",
+            &["password"],
+            "200",
+        ),
+        (
+            "master-password",
+            "post",
+            "Configurar ou remover a senha master do controle remoto",
+            &["password"],
+            "204",
+        ),
+        (
+            "trusted-device/activate",
+            "post",
+            "Ativar aparelho seguro e emitir cookie persistente",
+            &["token"],
+            "200",
+        ),
     ] {
         let mut operation = json!({"summary":summary,"tags":["Acesso"],"responses":{
             (status):{"description":"Operação concluída."},
@@ -769,6 +813,51 @@ fn build_openapi_spec() -> Value {
         }
         paths.insert(format!("/api/auth/{name}"), json!({(method):operation}));
     }
+    paths.insert(
+        "/api/auth/trusted-devices".into(),
+        json!({
+            "get": {
+                "summary": "Listar aparelhos seguros autorizados",
+                "tags": ["Acesso"],
+                "responses": {
+                    "200": { "description": "Lista de aparelhos seguros." },
+                    "403": { "description": "Acesso negado." }
+                }
+            },
+            "post": {
+                "summary": "Cadastrar um novo aparelho seguro",
+                "tags": ["Acesso"],
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    } } }
+                },
+                "responses": {
+                    "200": { "description": "Aparelho criado com token exibido uma única vez." },
+                    "400": { "description": "Nome inválido." },
+                    "403": { "description": "Acesso negado." }
+                }
+            }
+        }),
+    );
+    paths.insert(
+        "/api/auth/trusted-devices/{id}".into(),
+        json!({
+            "delete": {
+                "summary": "Revogar um aparelho seguro",
+                "tags": ["Acesso"],
+                "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string" } }],
+                "responses": {
+                    "204": { "description": "Aparelho revogado." },
+                    "403": { "description": "Acesso negado." },
+                    "404": { "description": "Aparelho não encontrado." }
+                }
+            }
+        }),
+    );
     spec
 }
 

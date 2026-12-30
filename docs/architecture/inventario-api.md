@@ -55,6 +55,12 @@ O canal de saída `/ws?output=1` é público e aceita apenas identificação de 
 |---|---|---|---|---|---|---|---|---|
 | `POST` | `/api/auth/panel` | `panel_login` | Interno | PIN da mesa | 200, 400, 401, 429 | AdminGate | Público | Sim |
 | `POST` | `/api/auth/panel-pin` | `configure_pin` | Interno | PIN ou vazio para remover | 204, 400, 403 | NetworkTab | Mesa local | Sim |
+| `POST` | `/api/auth/master` | `master_login` | Interno | Senha master do controle remoto | 200, 400, 401, 429 | RemoteLogin e RemoteView | Público | Sim |
+| `POST` | `/api/auth/master-password` | `configure_master_password` | Interno | Senha master ou vazio para remover | 204, 400, 403 | NetworkTab | Mesa local | Sim |
+| `GET` | `/api/auth/trusted-devices` | `list_trusted_devices` | Interno | Lista aparelhos seguros ativos | 200, 403 | NetworkTab | Mesa local | Sim |
+| `POST` | `/api/auth/trusted-devices` | `add_trusted_device` | Interno | Cadastra aparelho seguro e retorna token único | 200, 400, 403 | NetworkTab | Mesa local | Sim |
+| `DELETE` | `/api/auth/trusted-devices/{id}` | `revoke_trusted_device` | Interno | Revoga aparelho seguro | 204, 403, 404 | NetworkTab | Mesa local | Sim |
+| `POST` | `/api/auth/trusted-device/activate` | `activate_trusted_device` | Interno | Ativa cookie persistente de aparelho seguro | 200, 401, 429 | RemoteView | Público | Sim |
 | `GET` | `/api/auth/session` | `session` | Interno | Sessão atual | 200 | Inicialização | Público | Sim |
 | `GET` | `/api/auth/members` | `members` | Interno | Perfis sem dados de contato | 200 | RemoteLogin | Público | Sim |
 | `GET` | `/api/auth/departments` | `departments` | Interno | Departamentos resumidos | 200 | RemoteLogin | Público | Sim |
@@ -177,6 +183,9 @@ O canal de saída `/ws?output=1` é público e aceita apenas identificação de 
 | `POST` | `/api/media/videos/upload` | `upload_video` | Interno | JSON `UploadMediaPayload` | `200 Json<UploadMediaResponse>`; `400`; `404`; `500`; `503` | `media.ts::uploadVideo` (`VideosTab`) | Mesa | Sim |
 | `GET` | `/api/media/audios` | `list_audios` | Interno | — | `200 Json<Vec<AudioMediaItem>>` | `media.ts::fetchAudios` (`AudiosTab`, `SongEditorMetadata`) | Mesa | Sim |
 | `POST` | `/api/media/audios/upload` | `upload_audio` | Interno | JSON `UploadMediaPayload` (`filename`, `content_base64`) | `200 Json<UploadMediaResponse>`; `400`; `500` | `media.ts::uploadAudio` (`AudiosTab`, `SongEditorMetadata`) | Mesa | Sim |
+| `POST` | `/api/media/fonts/upload` | `upload_font` | Interno | JSON `UploadMediaPayload` (`filename`, `content_base64`) | `200 Json<FontUploadResponse>`; `400`; `500` | `fonts.ts::uploadLocalFontFile` (`FontsTab`, `FontsSettingsTab`) | Mesa | Sim |
+| `POST` | `/api/media/fonts/install-google` | `install_google_font` | Interno | JSON `InstallGoogleFontPayload` (`family`, `weights`) | `200 Json<InstallGoogleFontResponse>`; `400`; `500`; `502` | `fonts.ts::installGoogleFontOffline` (`FontsTab`) | Mesa | Sim |
+| `DELETE` | `/api/media/fonts/{filename}` | `delete_font` | Interno | Path `filename` | `204`; `400` | `fonts.ts::deleteFontFiles` (`FontsTab`, `FontsSettingsTab`) | Mesa | Sim |
 | `POST` | `/api/media/upload` | `upload_media` | Interno | JSON `UploadMediaPayload` (salva em `wallpapers/`) | `200 Json<UploadMediaResponse>`; `400`; `500` | `media.ts::uploadWallpaper`, `LowerThirdTab`, `setlist-editor/controller` | Mesa | Não |
 | `GET` | `/api/media/external-file` | `serve_external_file` | Infraestrutura / Público (saída) | Query `folder_id`, `file` | `200`/`206` (`ServeFile` + CORS `*`); `400`; `404`; `500`; `503` | URLs retornadas por `list_images`/`videos`/`audios` -> `PublicView`, `StageView`, `LowerThirdView`, `AdminView`, Cast | Saída | Não |
 | `GET` | `/api/media/files/{*subpath}` | `serve_media_file` | Infraestrutura / Público (saída) | Path `subpath` | `200`/`206` (`ServeFile` + CORS `*`); `400`; `404`; `500` | `DEFAULT_WALLPAPER`, `PublicView`, `StageView`, `LowerThirdView`, `AdminView`, Cast | Saída | Não |

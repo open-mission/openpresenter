@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use op_core::{TeamMember, WsMessage};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -22,6 +22,7 @@ use std::{
 pub struct Sessions {
     generation: u64,
     panel_attempts: Option<(Instant, u8)>,
+    master_attempts: Option<(Instant, u8)>,
     tokens: HashMap<String, (Instant, Role)>,
     code: Option<(String, Instant)>,
     attempts: HashMap<IpAddr, (Instant, u8)>,
@@ -41,6 +42,7 @@ pub enum Role {
 pub struct Access {
     pub role: Role,
     token: Option<String>,
+    trusted_device_id: Option<String>,
     peer: IpAddr,
 }
 
@@ -130,6 +132,9 @@ fn allowed(role: &Role, method: &Method, path: &str, raw: &str) -> bool {
         return !matches!(
             path,
             "/api/auth/panel-pin"
+                | "/api/auth/master-password"
+                | "/api/auth/trusted-devices"
+                | "/api/auth/trusted-devices/{id}"
                 | "/api/backup/import"
                 | "/api/updater/install"
                 | "/api/updater/restart"
@@ -260,9 +265,17 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
             .split(';')
             .find_map(|s| s.trim().strip_prefix("op_session="))
     });
+    let trusted_cookie = text(headers, "cookie")
+        .and_then(|value| {
+            value
+                .split(';')
+                .find_map(|s| s.trim().strip_prefix("op_trusted_device="))
+        })
+        .map(str::to_owned);
     let mut access = Access {
         role: if local { Role::Admin } else { Role::Viewer },
         token: None,
+        trusted_device_id: None,
         peer,
     };
     if !local
@@ -273,6 +286,15 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
     {
         access.role = role.clone();
         access.token = Some(key.to_owned());
+    }
+    if !local
+        && access.role == Role::Viewer
+        && let Some(dev_token) = trusted_cookie
+        && let Some(db) = state.db.as_ref()
+        && let Ok(Some(record)) = db.lock().await.check_trusted_device_token(&dev_token)
+    {
+        access.role = Role::Operator(None);
+        access.trusted_device_id = Some(record.id);
     }
     if path == "/ws" && req.uri().query().is_some_and(|q| q == "output=1") {
         access.role = Role::Output;
@@ -297,6 +319,8 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
             | "/api/auth/members"
             | "/api/auth/departments"
             | "/api/auth/pair"
+            | "/api/auth/master"
+            | "/api/auth/trusted-device/activate"
             | "/api/auth/panel"
             | "/api/auth/logout"
             | "/api/auth/local"
@@ -325,14 +349,20 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         .headers_mut()
         .remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
     if private {
-        if secure_origin
-            && let Some(cookie) = response
+        if secure_origin {
+            let secured: Vec<_> = response
                 .headers()
-                .get(header::SET_COOKIE)
-                .and_then(|value| value.to_str().ok())
-            && let Ok(secure) = format!("{cookie}; Secure").parse()
-        {
-            response.headers_mut().insert(header::SET_COOKIE, secure);
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .filter_map(|s| format!("{s}; Secure").parse().ok())
+                .collect();
+            if !secured.is_empty() {
+                response.headers_mut().remove(header::SET_COOKIE);
+                for value in secured {
+                    response.headers_mut().append(header::SET_COOKIE, value);
+                }
+            }
         }
         response.headers_mut().insert(
             header::CACHE_CONTROL,
@@ -396,6 +426,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/session", get(session))
         .route("/api/auth/panel", post(panel_login))
         .route("/api/auth/panel-pin", post(configure_pin))
+        .route("/api/auth/master", post(master_login))
+        .route("/api/auth/master-password", post(configure_master_password))
+        .route(
+            "/api/auth/trusted-devices",
+            get(list_trusted_devices).post(add_trusted_device),
+        )
+        .route(
+            "/api/auth/trusted-devices/{id}",
+            delete(revoke_trusted_device),
+        )
+        .route(
+            "/api/auth/trusted-device/activate",
+            post(activate_trusted_device),
+        )
         .route("/api/auth/code", post(code))
         .route("/api/auth/pair", post(pair))
         .route("/api/auth/member", post(member))
@@ -418,13 +462,230 @@ async fn session(
         Role::Member(_) => "member",
         _ => "anonymous",
     };
-    let enabled = match &state.db {
-        Some(db) => db.lock().await.network_pin_enabled().unwrap_or(false),
-        None => false,
+    let (enabled, master_enabled) = match &state.db {
+        Some(db) => {
+            let guard = db.lock().await;
+            (
+                guard.network_pin_enabled().unwrap_or(false),
+                guard.remote_master_password_enabled().unwrap_or(false),
+            )
+        }
+        None => (false, false),
     };
-    Json(
-        json!({"role":role,"member_id":access.member(),"local_admin":access.role==Role::Admin,"panel_enabled":enabled}),
+    Json(json!({
+        "role": role,
+        "member_id": access.member(),
+        "local_admin": access.role == Role::Admin,
+        "panel_enabled": enabled,
+        "master_enabled": master_enabled,
+        "trusted_device": access.trusted_device_id.is_some(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct MasterPasswordInput {
+    password: String,
+}
+
+impl MasterPasswordInput {
+    fn valid(&self) -> bool {
+        let len = self.password.chars().count();
+        (4..=64).contains(&len)
+    }
+}
+
+async fn configure_master_password(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<MasterPasswordInput>,
+) -> Result<StatusCode, StatusCode> {
+    if access.role != Role::Admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !input.password.is_empty() && !input.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let db = state.db.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || {
+        db.blocking_lock()
+            .set_remote_master_password(&input.password)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut sessions = state.sessions.lock().await;
+    sessions.generation = sessions.generation.wrapping_add(1);
+    sessions.master_attempts = None;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn master_login(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<MasterPasswordInput>,
+) -> Result<Response, StatusCode> {
+    if !input.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let generation = {
+        let mut sessions = state.sessions.lock().await;
+        sessions.attempt(access.peer)?;
+        let now = Instant::now();
+        let window = sessions.master_attempts.get_or_insert((now, 0));
+        if now.duration_since(window.0) >= Duration::from_secs(300) {
+            *window = (now, 0);
+        }
+        if window.1 >= 10 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        window.1 += 1;
+        sessions.generation
+    };
+    let db = state.db.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let verify = db
+        .lock()
+        .await
+        .remote_master_password_check()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let valid = tokio::task::spawn_blocking(move || verify(&input.password))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut sessions = state.sessions.lock().await;
+    if !valid || generation != sessions.generation {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    sessions.master_attempts = None;
+    sessions.issue(
+        &access,
+        Role::Operator(access.member().map(str::to_owned)),
+        json!({"ok": true}),
     )
+}
+
+fn device_json(d: op_db::TrustedDeviceRecord) -> Value {
+    json!({
+        "id": d.id,
+        "name": d.name,
+        "created_at": d.created_at,
+        "last_used_at": d.last_used_at,
+    })
+}
+
+async fn list_trusted_devices(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+) -> Result<Json<Vec<Value>>, StatusCode> {
+    if access.role != Role::Admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let list = db
+        .lock()
+        .await
+        .list_trusted_devices()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(list.into_iter().map(device_json).collect()))
+}
+
+#[derive(Deserialize)]
+struct NewTrustedDevice {
+    name: String,
+}
+
+async fn add_trusted_device(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<NewTrustedDevice>,
+) -> Result<Json<Value>, StatusCode> {
+    if access.role != Role::Admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let name = input.name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let (record, token) = db
+        .lock()
+        .await
+        .add_trusted_device(name)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let pairing_path = format!("/remote?device={token}");
+    Ok(Json(json!({
+        "device": device_json(record),
+        "token": token,
+        "pairing_path": pairing_path,
+    })))
+}
+
+async fn revoke_trusted_device(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    if access.role != Role::Admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let removed = db
+        .lock()
+        .await
+        .revoke_trusted_device(&id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !removed {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut sessions = state.sessions.lock().await;
+    sessions.generation = sessions.generation.wrapping_add(1);
+    sessions
+        .tokens
+        .retain(|_, (_, role)| !matches!(role, Role::Operator(_)));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ActivateTrustedDevice {
+    token: String,
+}
+
+async fn activate_trusted_device(
+    State(state): State<AppState>,
+    Extension(access): Extension<Access>,
+    Json(input): Json<ActivateTrustedDevice>,
+) -> Result<Response, StatusCode> {
+    {
+        let mut sessions = state.sessions.lock().await;
+        sessions.attempt(access.peer)?;
+    }
+    let token = input.token.trim().to_owned();
+    let db = state.db.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let record = {
+        let guard = db.lock().await;
+        let found = guard
+            .check_trusted_device_token(&token)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let Some(ref rec) = found {
+            let _ = guard.touch_trusted_device(&rec.id);
+        }
+        found
+    }
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let mut sessions = state.sessions.lock().await;
+    let mut resp = sessions.issue(
+        &access,
+        Role::Operator(access.member().map(str::to_owned)),
+        json!({
+            "ok": true,
+            "device": device_json(record),
+        }),
+    )?;
+    let persistent_cookie =
+        format!("op_trusted_device={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000");
+    if let Ok(val) = header::HeaderValue::from_str(&persistent_cookie) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
+    }
+    Ok(resp)
 }
 
 #[derive(Deserialize)]
@@ -722,6 +983,7 @@ mod tests {
         let socket = Access {
             role: Role::NetworkAdmin,
             token: Some(cookie.split_once('=').unwrap().1.into()),
+            trusted_device_id: None,
             peer: IpAddr::from([127, 0, 0, 1]),
         };
         assert!(socket.valid(&state).await && socket.accepts(&WsMessage::StopPresentation));
@@ -845,6 +1107,7 @@ mod tests {
             peer: IpAddr::from([192, 168, 1, 2]),
             role: Role::Viewer,
             token: None,
+            trusted_device_id: None,
         };
         assert!(!access.accepts(&WsMessage::StopPresentation));
         assert!(!access.receives(&WsMessage::ConnectionsUpdated {

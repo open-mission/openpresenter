@@ -9,6 +9,11 @@ import type {
   SongSettings,
 } from './types';
 import type { BackgroundStylesMap } from './backgrounds';
+import {
+  DEFAULT_INSTALLED_FONTS,
+  ensureFontsLoaded,
+  type InstalledFontsConfig,
+} from './fonts';
 
 // Valores padrão
 export const DEFAULT_PUBLIC_SETTINGS: PublicDisplaySettings = {
@@ -72,6 +77,9 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicDisplaySettings = {
 
   // Áudio na Tela Pública
   audio_show_waveform_on_public: false,
+
+  // Fonte principal das apresentações ('' = padrão do sistema)
+  presentation_font_family: '',
 };
 
 export const DEFAULT_CHURCH_BRAND: ChurchBrandSettings = {
@@ -220,6 +228,24 @@ export const songSettingsStore = writable<SongSettings>(
   loadLocal('song_settings', DEFAULT_SONG_SETTINGS)
 );
 
+export const installedFontsStore = writable<InstalledFontsConfig>(
+  loadLocal('installed_fonts', DEFAULT_INSTALLED_FONTS)
+);
+
+// Garante carregamento automático das Google Fonts instaladas e da fonte ativa
+if (typeof window !== 'undefined') {
+  let latestInstalled = DEFAULT_INSTALLED_FONTS.installed;
+  let latestActiveFamily = '';
+  installedFontsStore.subscribe((cfg) => {
+    latestInstalled = cfg?.installed ?? [];
+    ensureFontsLoaded(latestInstalled, latestActiveFamily);
+  });
+  publicSettingsStore.subscribe((cfg) => {
+    latestActiveFamily = cfg?.presentation_font_family ?? '';
+    ensureFontsLoaded(latestInstalled, latestActiveFamily);
+  });
+}
+
 // Sincronização com o Backend
 export async function syncDisplaySettingsFromBackend() {
   if (typeof window === 'undefined') return;
@@ -288,6 +314,19 @@ export async function syncDisplaySettingsFromBackend() {
         const parsed = JSON.parse(data.value);
         songSettingsStore.set({ ...DEFAULT_SONG_SETTINGS, ...parsed });
         saveLocal('song_settings', parsed);
+      }
+    }
+
+    // 7. Installed Fonts (Google Fonts + custom)
+    const fontsRes = await fetch('/api/settings/installed_fonts_config');
+    if (fontsRes.ok) {
+      const data = await fontsRes.json();
+      if (data.value) {
+        const parsed = JSON.parse(data.value);
+        if (Array.isArray(parsed?.installed)) {
+          installedFontsStore.set({ installed: parsed.installed });
+          saveLocal('installed_fonts', { installed: parsed.installed });
+        }
       }
     }
   } catch (err) {
@@ -371,6 +410,16 @@ export async function saveSongSettings(settings: SongSettings) {
   );
 }
 
+export async function saveInstalledFonts(config: InstalledFontsConfig) {
+  installedFontsStore.set(config);
+  saveLocal('installed_fonts', config);
+  await postDisplaySetting(
+    '/api/settings/installed_fonts_config',
+    config,
+    'Falha ao salvar fontes instaladas'
+  );
+}
+
 // Aplica atualizações de configuração recebidas via WebSocket em tempo real
 export function handleSettingBroadcast(key: string, value: string | null) {
   if (!value) return;
@@ -394,6 +443,11 @@ export function handleSettingBroadcast(key: string, value: string | null) {
     } else if (key === 'song_settings') {
       songSettingsStore.set({ ...DEFAULT_SONG_SETTINGS, ...parsed });
       saveLocal('song_settings', parsed);
+    } else if (key === 'installed_fonts_config') {
+      if (Array.isArray(parsed?.installed)) {
+        installedFontsStore.set({ installed: parsed.installed });
+        saveLocal('installed_fonts', { installed: parsed.installed });
+      }
     } else if (key === 'custom_media_items') {
       if (Array.isArray(parsed)) {
         customItemsStore.set(parsed);

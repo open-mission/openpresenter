@@ -144,10 +144,10 @@
     </p>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 border border-border bg-card">
     <!-- Coluna de Controles -->
-    <div class="lg:col-span-7 space-y-5">
-      <div class="p-4 rounded-xl bg-card border border-border flex items-center justify-between gap-4">
+    <div class="lg:col-span-7 space-y-0 lg:border-r border-border">
+      <div class="p-4 rounded-none border-b border-border flex items-center justify-between gap-4">
         <div>
           <span class="text-xs font-bold text-foreground block">Ativar Saída Lower Third</span>
           <p class="text-[11px] text-muted-foreground">
@@ -162,10 +162,10 @@
       </div>
 
       <!-- Estilo Visual -->
-      <div class="space-y-2">
-        <span class="text-xs font-bold text-foreground block">Estilo Visual do Lower Third:</span>
+      <div class="border-b border-border">
+        <span class="text-xs font-bold text-foreground block px-4 pt-3 pb-2">Estilo Visual do Lower Third:</span>
         <div
-          class="grid grid-cols-2 sm:grid-cols-4 gap-2"
+          class="grid grid-cols-2 sm:grid-cols-4 gap-0 border-t border-border"
           role="radiogroup"
           aria-label="Estilo visual do Lower Third"
         >
@@ -174,16 +174,16 @@
             { id: 'bar', title: 'Barra Inferior', sub: 'Estilo transmissão' },
             { id: 'floating', title: 'Caixa Flutuante', sub: 'Vidro translúcido' },
             { id: 'minimal', title: 'Minimalista', sub: 'Apenas tipografia' },
-          ] as st}
+          ] as st, i}
             {@const active = localLowerThird.theme === st.id}
             <button
               type="button"
               role="radio"
               aria-checked={active}
               onclick={() => patchLowerThird({ theme: st.id as LowerThirdSettings['theme'] })}
-              class="p-2.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {active
-                ? 'border-primary bg-primary/10 text-foreground font-bold'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'}"
+              class="p-3 rounded-none text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {i > 0 ? 'sm:border-l border-border' : ''} {active
+                ? 'bg-primary/15 text-foreground font-bold'
+                : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'}"
             >
               <span class="text-xs block">{st.title}</span>
               <span class="text-[11px] opacity-75 font-normal">{st.sub}</span>
@@ -193,20 +193,20 @@
       </div>
 
       <!-- Cores e Composição de Fundo -->
-      <div class="p-4 rounded-xl bg-card border border-border space-y-4">
+      <div class="p-4 rounded-none border-b border-border space-y-4">
         <h4 class="text-xs font-bold text-foreground">Cores & Composição de Fundo</h4>
 
         <div class="space-y-1.5">
           <span class="text-xs font-semibold text-foreground block">Tipo de Fundo da Caixa:</span>
-          <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de fundo da caixa">
+          <div class="grid grid-cols-2 gap-0 border border-border" role="radiogroup" aria-label="Tipo de fundo da caixa">
             <button
               type="button"
               role="radio"
               aria-checked={(localLowerThird.box_bg_type || 'color') === 'color'}
               onclick={() => patchLowerThird({ box_bg_type: 'color' })}
-              class="min-h-8 p-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {(localLowerThird.box_bg_type || 'color') === 'color'
-                ? 'border-primary bg-primary/15 text-primary'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'}"
+              class="min-h-8 p-2 rounded-none text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {(localLowerThird.box_bg_type || 'color') === 'color'
+                ? 'bg-primary/15 text-primary'
+                : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'}"
             >
               Cor & Gradiente
             </button>
@@ -215,9 +215,9 @@
               role="radio"
               aria-checked={localLowerThird.box_bg_type === 'image'}
               onclick={() => patchLowerThird({ box_bg_type: 'image' })}
-              class="min-h-8 p-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {localLowerThird.box_bg_type === 'image'
-                ? 'border-primary bg-primary/15 text-primary'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'}"
+              class="min-h-8 p-2 rounded-none border-l border-border text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {localLowerThird.box_bg_type === 'image'
+                ? 'bg-primary/15 text-primary'
+                : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'}"
             >
               Imagem Personalizada (PNG/JPG)
             </button>

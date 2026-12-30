@@ -87,6 +87,7 @@
   let appImageSubfolders = $state<MediaSubfolder[]>([]);
   let selectedFolderFilter = $state<string>('all');
   let selectedSubfolder = $state<string | null>(null);
+  let selectedImageId = $state<string | null>(null);
   let isFoldersTreeExpanded = $state(true);
   let isAppFolderExpanded = $state(true);
   let expandedFolders = $state<Record<string, boolean>>({});
@@ -320,11 +321,11 @@
     });
   }
 
-  async function handleFileUpload(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return;
+  let isDraggingFiles = $state(false);
+  let dragDepth = 0;
 
+  async function uploadImageFiles(files: File[]) {
+    if (files.length === 0) return;
     isUploadingImage = true;
     const folderId = selectedFolderFilter !== 'all' ? selectedFolderFilter : 'app';
     const subfolder = selectedSubfolder || undefined;
@@ -348,8 +349,55 @@
       notifyError('Erro no Upload', err?.message || 'Falha ao salvar arquivo de imagem.');
     } finally {
       isUploadingImage = false;
+    }
+  }
+
+  async function handleFileUpload(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = Array.from(input.files || []);
+    try {
+      await uploadImageFiles(files);
+    } finally {
       input.value = '';
     }
+  }
+
+  function handleImagesDragEnter(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    isDraggingFiles = true;
+  }
+
+  function handleImagesDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleImagesDragLeave(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) isDraggingFiles = false;
+  }
+
+  function handleImagesDrop(e: DragEvent) {
+    if (!e.dataTransfer?.files?.length) {
+      dragDepth = 0;
+      isDraggingFiles = false;
+      return;
+    }
+    e.preventDefault();
+    dragDepth = 0;
+    isDraggingFiles = false;
+    const files = Array.from(e.dataTransfer.files).filter(
+      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp|tiff?)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      notifyError('Arquivo não suportado', 'Solte apenas arquivos de imagem nesta aba.');
+      return;
+    }
+    void uploadImageFiles(files);
   }
 
   $effect(() => {
@@ -481,7 +529,7 @@
     <!-- Pasta do App -->
     <div class="space-y-0.5">
       <div
-        class="w-full flex items-center gap-0.5 pr-1.5 py-0.5 rounded-lg text-xs font-medium transition-colors {selectedFolderFilter === 'app' && selectedSubfolder === null ? 'bg-primary/15 text-primary font-bold' : selectedFolderFilter === 'app' ? 'bg-muted/70 text-foreground font-semibold' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+        class="w-full flex items-center gap-0.5 pr-1.5 py-0.5 rounded-none text-xs font-medium transition-colors {selectedFolderFilter === 'app' && selectedSubfolder === null ? 'bg-primary/15 text-primary font-bold' : selectedFolderFilter === 'app' ? 'bg-muted/70 text-foreground font-semibold' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
       >
         {#if appImageFolderTree.length > 0}
           <button
@@ -623,9 +671,23 @@
   </aside>
 
   <!-- Área Principal da Galeria de Imagens -->
-  <main class="flex-1 flex flex-col overflow-hidden min-w-0">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <main
+    class="flex-1 flex flex-col overflow-hidden min-w-0 relative"
+    ondragenter={handleImagesDragEnter}
+    ondragover={handleImagesDragOver}
+    ondragleave={handleImagesDragLeave}
+    ondrop={handleImagesDrop}
+  >
+    {#if isDraggingFiles}
+      <div class="absolute inset-0 z-30 border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none">
+        <Upload size={24} class="text-primary" />
+        <span class="text-xs font-bold text-foreground">Solte as imagens para importar</span>
+        <span class="text-[11px] text-muted-foreground">Destino: {currentFolderName}{selectedSubfolder ? ` / ${selectedSubfolder}` : ''}</span>
+      </div>
+    {/if}
     <!-- Barra de Breadcrumbs e Ações Compacta (Caber em 1024px sem clipping) -->
-    <div class="flex items-center justify-between gap-2 mb-2 shrink-0 pb-1.5 border-b border-border flex-wrap">
+    <div class="flex items-center justify-between gap-2 mb-0 shrink-0 pb-0 border-b border-border flex-wrap">
       <nav aria-label="Caminho da pasta de imagens" class="flex items-center gap-1.5 text-xs text-muted-foreground overflow-x-auto min-w-0">
         <button
           type="button"
@@ -677,7 +739,7 @@
         </Badge>
       </nav>
 
-      <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+      <div class="flex items-center gap-0 shrink-0 flex-wrap">
         <!-- Popover de Ajustes de Privacidade e Enquadramento (Progressive Disclosure) -->
         <div class="relative">
           <span class="inline-flex" bind:this={displayTriggerEl}>
@@ -901,13 +963,19 @@
           {/if}
         </div>
       {:else}
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-3">
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-0">
           {#each filteredImages as img (img.id)}
-            <article class="group relative rounded-lg border border-border bg-card overflow-hidden flex flex-col shadow-xs hover:border-primary/50 transition-all">
+            {@const isSelected = selectedImageId === img.id}
+            <article
+              class="group relative rounded-none border bg-card overflow-hidden flex flex-col transition-colors {isSelected ? 'z-10 border-sky-500' : 'border-border hover:border-primary/50 hover:z-10'}"
+            >
               <button
                 type="button"
-                onclick={() => onpresentimage?.(img)}
-                aria-label="Apresentar imagem {img.name}"
+                onclick={() => (selectedImageId = img.id)}
+                ondblclick={() => onpresentimage?.(img)}
+                aria-pressed={isSelected}
+                aria-label="Selecionar imagem {img.name} (duplo clique apresenta)"
+                title="Clique para selecionar ou duplo clique para apresentar"
                 class="aspect-video w-full bg-slate-950 relative overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
               >
                 <img

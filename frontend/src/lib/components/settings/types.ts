@@ -1,6 +1,7 @@
 export type SettingsTab =
   | 'public'
   | 'lyrics_bg'
+  | 'fonts'
   | 'stage'
   | 'lower_third'
   | 'church'
@@ -77,6 +78,12 @@ export const SETTINGS_TABS: SettingsTabMeta[] = [
     label: 'Fundos de Letras',
     group: 'outputs',
     keywords: 'css gradiente papel parede animação cor texto',
+  },
+  {
+    id: 'fonts',
+    label: 'Fontes & Provedores',
+    group: 'content',
+    keywords: 'fontes tipografia google fonts offline ttf otf woff2 provedores',
   },
   {
     id: 'outputs',

@@ -1,14 +1,15 @@
 <script lang="ts">
   import { cn } from '$lib/utils';
   import Badge from './Badge.svelte';
+  import { resolveSectionColor } from '../quick-item/defaults';
   import {
     Music,
     BookOpen,
     Bell,
     Presentation,
     ChevronRight,
+    ChevronDown,
     Bookmark,
-    GripVertical,
     ImageIcon,
     FileText,
     CalendarDays,
@@ -23,6 +24,11 @@
     index?: number;
     selected?: boolean;
     isLive?: boolean;
+    collapsed?: boolean;
+    inSection?: boolean;
+    isFirstInSection?: boolean;
+    sectionColor?: string;
+    ontogglecollapse?: () => void;
     onclick?: () => void;
     oncontextmenu?: (e: MouseEvent) => void;
     ondragstartitem?: (e: DragEvent, index: number) => void;
@@ -37,6 +43,11 @@
     index = 0,
     selected = false,
     isLive = false,
+    collapsed = false,
+    inSection = false,
+    isFirstInSection = false,
+    sectionColor,
+    ontogglecollapse,
     onclick,
     oncontextmenu,
     ondragstartitem,
@@ -63,6 +74,8 @@
   };
 
   const Icon = $derived(kindIcons[item.kind] ?? Presentation);
+  const headerColor = $derived(resolveSectionColor(item.section_color));
+  const itemSectionColor = $derived(inSection ? resolveSectionColor(sectionColor) : undefined);
 
   function handleDragStart(e: DragEvent) {
     if (e.dataTransfer) {
@@ -101,9 +114,10 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
     class={cn(
-      'pt-3 pb-1 px-1 flex items-center justify-between gap-2 group select-none cursor-grab active:cursor-grabbing transition-all rounded-md',
+      'px-2 py-1 border-b border-l-[3px] flex items-center gap-1 group select-none cursor-grab active:cursor-grabbing transition-colors rounded-none',
       isDragOver && 'border-t-2 border-primary bg-primary/10'
     )}
+    style={`border-left-color: ${headerColor}; background-color: color-mix(in srgb, ${headerColor} 12%, transparent); border-bottom-color: color-mix(in srgb, ${headerColor} 30%, transparent);`}
     oncontextmenu={(e) => {
       e.preventDefault();
       oncontextmenu?.(e);
@@ -111,16 +125,29 @@
     role="group"
     aria-label={`Seção: ${item.title}`}
   >
-    <div class="flex items-center gap-1.5 min-w-0">
-      <GripVertical size={13} class="text-muted-foreground group-hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100" aria-hidden="true" />
-      <div class="w-4 h-4 rounded text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
+    <button
+      type="button"
+      onclick={() => ontogglecollapse?.()}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? `Expandir seção ${item.title}` : `Recolher seção ${item.title}`}
+      title={collapsed ? `Expandir seção ${item.title} (arraste para reordenar)` : `Recolher seção ${item.title} (arraste para reordenar)`}
+      class="flex-1 min-w-0 min-h-6 flex items-center gap-1.5 text-left cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-none"
+    >
+      <span class="w-4 h-4 rounded flex items-center justify-center shrink-0" style={`color: ${headerColor}`}>
         <Bookmark size={13} />
-      </div>
+      </span>
       <span class="text-[11px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-foreground truncate">
         {item.title}
       </span>
-    </div>
-    <div class="h-[1px] flex-1 bg-border transition-colors"></div>
+      <span class="h-[1px] flex-1 bg-border transition-colors" aria-hidden="true"></span>
+      <span class="w-5 h-5 flex items-center justify-center text-muted-foreground group-hover:text-foreground shrink-0">
+        {#if collapsed}
+          <ChevronRight size={14} aria-hidden="true" />
+        {:else}
+          <ChevronDown size={14} aria-hidden="true" />
+        {/if}
+      </span>
+    </button>
   </div>
 {:else}
   <!-- Item Normal de Mídia com Drag Handle e Drop Zone -->
@@ -136,14 +163,17 @@
       oncontextmenu?.(e);
     }}
     class={cn(
-      'w-full rounded-lg border transition-all duration-150 group relative overflow-hidden select-none',
-      isDragOver ? 'border-primary ring-2 ring-primary/40 bg-muted' : '',
+      'w-full rounded-none border-b border-r-0 border-t-0 transition-all duration-150 group relative overflow-hidden select-none',
+      inSection ? 'border-l-[3px]' : 'border-l-0',
+      isFirstInSection && 'border-t-0',
+      isDragOver ? 'z-10 ring-2 ring-inset ring-primary/60 bg-muted' : '',
       isLive
-        ? 'border-emerald-600 dark:border-emerald-500 ring-1 ring-emerald-500/40 bg-emerald-500/12 text-foreground shadow-sm'
+        ? 'z-10 border-b-emerald-600 dark:border-b-emerald-500 ring-1 ring-inset ring-emerald-500/60 bg-emerald-500/12 text-foreground'
         : selected
-          ? 'bg-muted border-primary/50 shadow-sm text-foreground ring-1 ring-primary/30'
-          : 'bg-card/70 border-border hover:bg-muted/60 hover:border-foreground/25 text-foreground'
+          ? 'z-10 bg-muted border-b-primary/50 text-foreground ring-1 ring-inset ring-primary/45'
+          : 'bg-card/70 border-b-border hover:bg-muted/60 text-foreground'
     )}
+    style={itemSectionColor ? `border-left-color: color-mix(in srgb, ${itemSectionColor} 45%, transparent)` : undefined}
   >
     <button
       type="button"
@@ -158,19 +188,11 @@
           onmovedown();
         }
       }}
-      class="w-full text-left p-2.5 flex flex-col gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
+      class="w-full text-left p-0 flex flex-col cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-none"
     >
-      <!-- Linha 1: Drag handle, Ícone, Título/Artista e Indicador Ao Vivo + Chevron -->
-      <div class="flex items-start justify-between gap-2 min-w-0 w-full">
+      <!-- Linha 1: Ícone, Título/Artista e Indicador Ao Vivo + Chevron -->
+      <div class="p-2.5 flex items-start justify-between gap-2 min-w-0 w-full">
         <div class="flex items-center gap-2 min-w-0 flex-1">
-          <!-- Drag Handle -->
-          <span
-            class="cursor-grab active:cursor-grabbing text-muted-foreground group-hover:text-foreground p-0.5 rounded transition-colors shrink-0"
-            title="Arraste ou pressione Alt+↑/↓ para reordenar"
-            aria-hidden="true"
-          >
-            <GripVertical size={13} />
-          </span>
 
           <div
             class={cn(
@@ -213,34 +235,29 @@
         </div>
       </div>
 
-      <!-- Linha 2: Badges informativos (Playback, Lower, Quantidade de slides) organizados sem encavalar -->
-      <div class="flex items-center justify-between gap-1.5 pl-8 w-full text-[11px]">
-        <div class="flex items-center gap-1 flex-wrap min-w-0">
-          {#if item.audio_url}
-            <Badge
-              variant="success"
-              class="text-[11px] py-0.5 px-1.5 gap-1 flex items-center shrink-0 font-medium"
-              title="Possui áudio / playback vinculado"
-            >
-              <Music size={11} />
-              <span>Playback</span>
-            </Badge>
-          {/if}
-          {#if item.lower_image_url}
-            <Badge
-              variant="success"
-              class="text-[11px] py-0.5 px-1.5 gap-1 flex items-center shrink-0 font-medium"
-              title="Possui imagem alternativa para Lower Third"
-            >
-              <ImageIcon size={11} />
-              <span>Lower</span>
-            </Badge>
-          {/if}
-        </div>
-
-        <Badge variant="secondary" class="text-[11px] py-0.5 px-2 shrink-0 font-mono">
+      <!-- Linha 2: Badges informativos em grade colada com cantos retos -->
+      <div class="grid grid-flow-col auto-cols-fr gap-0 border-t border-border/60 w-full text-[11px]">
+        {#if item.audio_url}
+          <span
+            class="px-2 py-1 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1 font-medium border-r border-border/60 rounded-none truncate"
+            title="Possui áudio / playback vinculado"
+          >
+            <Music size={11} class="shrink-0" />
+            <span>Playback</span>
+          </span>
+        {/if}
+        {#if item.lower_image_url}
+          <span
+            class="px-2 py-1 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1 font-medium border-r border-border/60 rounded-none truncate"
+            title="Possui imagem alternativa para Lower Third"
+          >
+            <ImageIcon size={11} class="shrink-0" />
+            <span>Lower</span>
+          </span>
+        {/if}
+        <span class="px-2 py-1 bg-muted/40 text-muted-foreground flex items-center justify-center font-mono rounded-none truncate">
           {item.slides.length} {item.slides.length === 1 ? 'slide' : 'slides'}
-        </Badge>
+        </span>
       </div>
     </button>
   </div>

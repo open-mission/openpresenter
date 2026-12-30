@@ -51,10 +51,10 @@
   };
 
   const sizeClasses = {
-    sm: 'h-8 px-2.5 text-xs rounded-md',
-    md: 'h-9 px-3.5 text-sm rounded-md',
-    lg: 'h-11 px-6 text-base rounded-lg',
-    icon: 'h-9 w-9 p-0 flex items-center justify-center rounded-md',
+    sm: 'h-8 px-2.5 text-xs rounded-none',
+    md: 'h-9 px-3.5 text-sm rounded-none',
+    lg: 'h-11 px-6 text-base rounded-none',
+    icon: 'h-9 w-9 p-0 flex items-center justify-center rounded-none',
   };
 </script>
 

@@ -135,7 +135,7 @@
     <div
       role="group"
       aria-label="Ações rápidas"
-      class="mb-2 space-y-0.5 border-b border-border/60 pb-2"
+      class="mb-0 space-y-0 border-b border-border/60 pb-0"
     >
       {#each quickActions as action, index (action.title)}
         {@const Icon = action.icon}
@@ -147,7 +147,7 @@
           onclick={() => onactivate(index)}
           onkeydown={(event) => handleRowKeydown(event, index)}
           onmouseenter={() => onselect(index)}
-          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors {optionClasses(
+          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-none px-3 py-2 text-left transition-colors {optionClasses(
             index
           )}"
         >
@@ -188,7 +188,7 @@
         {@const isAdded = addedIds[song.id]}
         <div
           role="group"
-          class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 transition-colors {optionClasses(
+          class="flex w-full items-center justify-between gap-2 rounded-none px-3 py-2.5 transition-colors {optionClasses(
             absoluteIndex
           )}"
           onmouseenter={() => onselect(absoluteIndex)}

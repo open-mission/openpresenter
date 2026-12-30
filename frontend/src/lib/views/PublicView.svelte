@@ -5,6 +5,7 @@
   import type { MediaItem, Slide } from '$lib/types';
   import { renderFormattedText } from '$lib/markdown';
   import { resolveBackground } from '$lib/backgrounds';
+  import { fontStackFor } from '$lib/fonts';
   import { autoScale } from '$lib/autoScale';
   import {
     publicSettingsStore,
@@ -124,7 +125,11 @@
       : (publicSettings?.fill_space !== false)
   );
 
-  const wallpaper = $derived($presentationState.wallpaper_path);
+  const wallpaper = $derived(
+    activeMedia?.kind === 'timer' && activeMedia.lower_image_url
+      ? activeMedia.lower_image_url
+      : $presentationState.wallpaper_path
+  );
   const wallpaperFit = $derived(publicSettings?.wallpaper_fit || $presentationState.wallpaper_mode || 'contain');
   const resolvedBg = $derived(resolveBackground(wallpaper, $backgroundStylesStore));
   const activeTextColor = $derived(resolvedBg.textColor || '#ffffff');
@@ -179,6 +184,8 @@
     }
   });
 
+  const presentationFontStack = $derived(fontStackFor(publicSettings?.presentation_font_family));
+
   function getScriptureInfo(label: string | undefined, artistOrRef: string | undefined) {
     let ref = label || activeMedia?.title || 'Bíblia';
     const version = artistOrRef?.trim() || '';
@@ -205,7 +212,7 @@
 <!-- Container fullscreen de projeção pública com estilos críticos inline anti-flicker -->
 <main
   class="relative w-full h-full min-w-full min-h-full bg-black text-white flex items-center justify-center overflow-hidden select-none"
-  style="background-color: #000; color: #fff; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden;"
+  style="background-color: #000; color: #fff; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden;{presentationFontStack ? ` font-family: ${presentationFontStack};` : ''}"
   ondblclick={toggleFullscreen}
 >
   {#if $presentationState.display_mode === 'blackout'}
@@ -426,6 +433,15 @@
             <!-- Áudio em modo limpo padrão: mantém tela pública sem sobreposições visuais -->
             <div class="w-full flex-1 h-full min-h-0 min-w-0"></div>
           {/if}
+        {:else if isSchedule && activeSlide.lower_content}
+          <!-- Agenda com imagem de convite/arte preenchida 100% na tela pública (texto mantido no Stage) -->
+          <div class="w-full h-full absolute inset-0 flex items-center justify-center bg-black overflow-hidden">
+            <img
+              src={resolveMediaUrl(activeSlide.lower_content)}
+              alt={activeSlide.label || 'Agenda'}
+              class="w-full h-full {publicSettings.image_fit === 'contain' ? 'object-contain' : publicSettings.image_fit === 'fill' ? 'object-fill' : 'object-cover'}"
+            />
+          </div>
         {:else if isSchedule}
           <!-- Agenda / Programação de Cultos e Festividades -->
           {@const ev = parseScheduleContent(activeSlide.label, activeSlide.content)}

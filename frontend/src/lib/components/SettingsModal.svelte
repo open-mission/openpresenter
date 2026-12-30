@@ -14,6 +14,7 @@
     Tv,
     Video,
     Sparkles,
+    Type,
     Sliders,
     Music,
     BookOpen,
@@ -27,6 +28,8 @@
     Check,
     RefreshCw,
     Settings,
+    Maximize2,
+    Minimize2,
   } from 'lucide-svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import ConfirmModal from './bottom-panel/ConfirmModal.svelte';
@@ -42,6 +45,7 @@
   import StageMonitorTab from './settings/tabs/StageMonitorTab.svelte';
   import LowerThirdTab from './settings/tabs/LowerThirdTab.svelte';
   import LyricsBackgroundsTab from './settings/tabs/LyricsBackgroundsTab.svelte';
+  import FontsSettingsTab from './settings/tabs/FontsSettingsTab.svelte';
   import OutputsTab from './settings/tabs/OutputsTab.svelte';
   import SongsTab from './settings/tabs/SongsTab.svelte';
   import BiblesTab from './settings/tabs/BiblesTab.svelte';
@@ -121,6 +125,7 @@
     stage: Tv,
     lower_third: Video,
     lyrics_bg: Sparkles,
+    fonts: Type,
     outputs: Sliders,
     songs: Music,
     bibles: BookOpen,
@@ -147,6 +152,7 @@
 
   // --- Navegação e Acessibilidade ---
   let activeTab = $state<SettingsTab>('appearance');
+  let isMaximized = $state(true);
   let tabSearch = $state('');
   let openSelectId = $state<string | null>(null);
   let dialogEl = $state<HTMLDivElement | null>(null);
@@ -923,7 +929,9 @@
   <!-- Backdrop e Diálogo Principal -->
   <div
     data-settings-shell="true"
-    class="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+    class="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center animate-in fade-in duration-150 {isMaximized
+      ? 'p-0'
+      : 'p-3 sm:p-5'}"
     role="dialog"
     aria-modal="true"
     aria-labelledby="settings-modal-title"
@@ -940,12 +948,14 @@
   >
     <div
       bind:this={dialogEl}
-      class="relative w-full max-w-6xl h-[90vh] max-h-[820px] rounded-2xl border border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden"
+      class="relative bg-card text-foreground shadow-2xl flex flex-col overflow-hidden rounded-none transition-all duration-150 {isMaximized
+        ? 'w-full h-full max-w-none max-h-none border-0'
+        : 'w-full max-w-6xl h-[90vh] max-h-[820px] border border-border'}"
     >
       <!-- Cabeçalho -->
-      <header class="px-5 py-3.5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+      <header class="px-4 py-3 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
         <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 text-primary flex items-center justify-center shrink-0">
+          <div class="w-8 h-8 rounded-none bg-primary/15 border border-primary/25 text-primary flex items-center justify-center shrink-0">
             <Settings size={16} />
           </div>
           <div class="min-w-0">
@@ -960,16 +970,30 @@
 
         <div class="flex items-center gap-2 shrink-0">
           {#if hasUnsavedChanges}
-            <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35">
+            <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-none text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35">
               Alterações não salvas
             </span>
           {/if}
 
           <button
             type="button"
+            onclick={() => (isMaximized = !isMaximized)}
+            aria-label={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar configurações'}
+            title={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar configurações'}
+            class="w-8 h-8 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {#if isMaximized}
+              <Minimize2 size={15} />
+            {:else}
+              <Maximize2 size={15} />
+            {/if}
+          </button>
+
+          <button
+            type="button"
             onclick={requestClose}
             aria-label="Fechar configurações"
-            class="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="w-8 h-8 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X size={16} />
           </button>
@@ -1019,22 +1043,22 @@
       <div class="flex-1 min-h-0 flex overflow-hidden">
         <!-- Sidebar Desktop -->
         <aside class="hidden md:flex md:w-56 lg:w-60 shrink-0 flex-col border-r border-border bg-muted/25">
-          <div class="p-3 border-b border-border/70">
+          <div class="p-0 border-b border-border/70">
             <div class="relative">
-              <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <Search size={13} class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
               <input
                 type="search"
                 bind:value={tabSearch}
                 placeholder="Buscar ajuste..."
                 aria-label="Buscar aba de configurações"
-                class="w-full h-8 pl-8 pr-2.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="w-full h-9 pl-9 pr-3 rounded-none bg-background border-0 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             </div>
           </div>
 
           <nav
             aria-label="Categorias de configurações"
-            class="flex-1 overflow-y-auto p-2.5"
+            class="flex-1 overflow-y-auto p-0"
           >
             <div
               role="tablist"
@@ -1042,7 +1066,7 @@
               aria-orientation="vertical"
               tabindex="-1"
               onkeydown={handleTablistKeydown}
-              class="space-y-0.5"
+              class="space-y-0"
             >
               {#if filteredTabs.length === 0}
                 <p class="px-2 py-4 text-xs text-muted-foreground text-center">
@@ -1056,7 +1080,7 @@
                   {@const isActive = activeTab === tab.id}
 
                   {#if showGroupLabel}
-                    <div class="{idx > 0 ? 'pt-3 mt-2 border-t border-border/60' : 'pt-0.5'} px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <div class="{idx > 0 ? 'border-t border-border/70' : ''} px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted/30">
                       {GROUP_LABELS[tab.group] ?? tab.group}
                     </div>
                   {/if}
@@ -1070,7 +1094,7 @@
                     aria-selected={isActive}
                     tabindex={isActive ? 0 : -1}
                     onclick={() => selectTab(tab.id)}
-                    class="w-full min-h-8 px-2.5 py-1.5 rounded-lg text-xs text-left flex items-center gap-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {isActive ? 'bg-primary/15 text-primary font-semibold border border-primary/30' : 'text-muted-foreground hover:text-foreground hover:bg-muted/70 border border-transparent'}"
+                    class="w-full min-h-9 px-3 py-2 rounded-none text-xs text-left flex items-center gap-2.5 transition-colors cursor-pointer border-l-2 border-b border-b-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {isActive ? 'bg-primary/12 text-primary font-semibold border-l-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/60 border-l-transparent'}"
                   >
                     <IconComp size={14} class="shrink-0" />
                     <span class="truncate">{tab.label}</span>
@@ -1131,6 +1155,8 @@
               onUpdateStyles={(next) => (localBgStyles = next)}
               onRequestConfirm={openConfirm}
             />
+          {:else if activeTab === 'fonts'}
+            <FontsSettingsTab />
           {:else if activeTab === 'outputs'}
             <OutputsTab
               {localPublic}

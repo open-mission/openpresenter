@@ -218,11 +218,11 @@
     });
   }
 
-  async function handleVideoFilesSelected(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return;
+  let isDraggingFiles = $state(false);
+  let dragDepth = 0;
 
+  async function uploadVideoFiles(files: File[]) {
+    if (files.length === 0) return;
     isUploadingVideo = true;
     const folderId = videoFolderFilter !== 'all' ? videoFolderFilter : 'app';
     const subfolder = selectedVideoSubfolder || undefined;
@@ -246,8 +246,55 @@
       notifyError('Erro no Upload', err?.message || 'Falha ao salvar arquivo de vídeo.');
     } finally {
       isUploadingVideo = false;
+    }
+  }
+
+  async function handleVideoFilesSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = Array.from(input.files || []);
+    try {
+      await uploadVideoFiles(files);
+    } finally {
       input.value = '';
     }
+  }
+
+  function handleVideosDragEnter(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    isDraggingFiles = true;
+  }
+
+  function handleVideosDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleVideosDragLeave(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) isDraggingFiles = false;
+  }
+
+  function handleVideosDrop(e: DragEvent) {
+    if (!e.dataTransfer?.files?.length) {
+      dragDepth = 0;
+      isDraggingFiles = false;
+      return;
+    }
+    e.preventDefault();
+    dragDepth = 0;
+    isDraggingFiles = false;
+    const files = Array.from(e.dataTransfer.files).filter(
+      (f) => f.type.startsWith('video/') || /\.(mp4|webm|ogg|mov|mkv)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      notifyError('Arquivo não suportado', 'Solte apenas arquivos de vídeo nesta aba.');
+      return;
+    }
+    void uploadVideoFiles(files);
   }
 
   function handlePresentVideo(video: VideoMediaItem) {
@@ -274,12 +321,29 @@
   }
 </script>
 
-<div role="tabpanel" id="panel-videos" aria-labelledby="tab-videos" class="flex-1 flex flex-col overflow-hidden gap-2">
+<div
+  role="tabpanel"
+  id="panel-videos"
+  aria-labelledby="tab-videos"
+  tabindex="-1"
+  class="flex-1 flex flex-col overflow-hidden gap-2 relative"
+  ondragenter={handleVideosDragEnter}
+  ondragover={handleVideosDragOver}
+  ondragleave={handleVideosDragLeave}
+  ondrop={handleVideosDrop}
+>
+  {#if isDraggingFiles}
+    <div class="absolute inset-0 z-30 border-2 border-dashed border-purple-500 bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none">
+      <Upload size={24} class="text-purple-500" />
+      <span class="text-xs font-bold text-foreground">Solte os vídeos para importar</span>
+      <span class="text-[11px] text-muted-foreground">Destino: {currentVideoFolderName}{selectedVideoSubfolder ? ` / ${selectedVideoSubfolder}` : ''}</span>
+    </div>
+  {/if}
   <h2 class="sr-only">Biblioteca de Vídeos</h2>
 
   <!-- Barra de Ações e Filtro de Vídeos -->
   <div class="flex items-center justify-between gap-2 pb-2 border-b border-border/60 shrink-0 flex-wrap">
-    <div class="flex items-center gap-2 flex-1 min-w-[200px] max-w-md">
+    <div class="flex items-center gap-2 flex-1 min-w-[200px] max-w-md ml-1">
       <div class="relative flex-1">
         <Search size={14} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <input
@@ -527,12 +591,12 @@
         </div>
       </div>
     {:else}
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3">
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-0">
         {#each filteredVideos as vid (vid.id)}
           <article
             onpointerenter={() => (hoveredVideoId = vid.id)}
             onpointerleave={() => (hoveredVideoId = hoveredVideoId === vid.id ? null : hoveredVideoId)}
-            class="group relative rounded-xl border border-border bg-card overflow-hidden flex flex-col shadow-xs hover:border-purple-500/60 transition-all"
+            class="group relative rounded-none border border-border bg-card overflow-hidden flex flex-col hover:border-purple-500/60 hover:z-10 transition-colors"
           >
             <button
               type="button"
@@ -552,7 +616,7 @@
                   <Play size={16} class="fill-current ml-0.5" />
                 </div>
               </div>
-              <div class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[11px] text-purple-200 font-mono border border-purple-500/30">
+              <div class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-none bg-black/80 text-[11px] text-purple-200 font-mono border border-purple-500/30">
                 {formatBytes(vid.size_bytes)}
               </div>
             </button>

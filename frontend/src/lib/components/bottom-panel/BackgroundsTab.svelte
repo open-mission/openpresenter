@@ -141,11 +141,11 @@
     setPresentationWallpaper(encodedOrUrl, fit);
   }
 
-  async function handleWallpaperUpload(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return;
+  let isDraggingFiles = $state(false);
+  let dragDepth = 0;
 
+  async function uploadWallpaperFiles(files: File[]) {
+    if (files.length === 0) return;
     isUploadingWallpaper = true;
     let uploaded = 0;
     try {
@@ -160,14 +160,65 @@
           ? `${uploaded} fundos importados com sucesso.`
           : `"${files[0].name}" salvo nos papéis locais.`
       );
+      selectedBgCategory = 'local';
       await loadWallpapers();
     } catch (err: any) {
       console.error('Falha ao importar fundo:', err);
       notifyError('Erro ao Importar Fundo', err?.message || 'Não foi possível importar o arquivo.');
     } finally {
       isUploadingWallpaper = false;
+    }
+  }
+
+  async function handleWallpaperUpload(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = Array.from(input.files || []);
+    try {
+      await uploadWallpaperFiles(files);
+    } finally {
       input.value = '';
     }
+  }
+
+  function handleBackgroundsDragEnter(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    isDraggingFiles = true;
+  }
+
+  function handleBackgroundsDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleBackgroundsDragLeave(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) isDraggingFiles = false;
+  }
+
+  function handleBackgroundsDrop(e: DragEvent) {
+    if (!e.dataTransfer?.files?.length) {
+      dragDepth = 0;
+      isDraggingFiles = false;
+      return;
+    }
+    e.preventDefault();
+    dragDepth = 0;
+    isDraggingFiles = false;
+    const files = Array.from(e.dataTransfer.files).filter(
+      (f) =>
+        f.type.startsWith('image/') ||
+        f.type.startsWith('video/') ||
+        /\.(png|jpe?g|webp|gif|svg|bmp|mp4|webm|mov)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      notifyError('Arquivo não suportado', 'Solte imagens ou vídeos para importar como fundo.');
+      return;
+    }
+    void uploadWallpaperFiles(files);
   }
 
   function requestDeleteWallpaper(wall: WallpaperItem) {
@@ -310,7 +361,24 @@
   }
 </script>
 
-<div role="tabpanel" id="panel-backgrounds" aria-labelledby="tab-backgrounds" class="flex-1 flex overflow-hidden gap-3">
+<div
+  role="tabpanel"
+  id="panel-backgrounds"
+  aria-labelledby="tab-backgrounds"
+  tabindex="-1"
+  class="flex-1 flex overflow-hidden gap-3 relative"
+  ondragenter={handleBackgroundsDragEnter}
+  ondragover={handleBackgroundsDragOver}
+  ondragleave={handleBackgroundsDragLeave}
+  ondrop={handleBackgroundsDrop}
+>
+  {#if isDraggingFiles}
+    <div class="absolute inset-0 z-30 border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none">
+      <Upload size={24} class="text-primary" />
+      <span class="text-xs font-bold text-foreground">Solte as imagens ou vídeos para importar como fundo</span>
+      <span class="text-[11px] text-muted-foreground">Os arquivos serão adicionados à aba de fundos importados (Locais)</span>
+    </div>
+  {/if}
   <h2 class="sr-only">Biblioteca de Fundos e Gradientes</h2>
 
   <aside
@@ -489,8 +557,8 @@
     {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="flex-1 overflow-y-auto pr-1" oncontextmenu={handleBackgroundsEmptyContextMenu}>
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+    <div class="flex-1 overflow-y-auto pr-0" oncontextmenu={handleBackgroundsEmptyContextMenu}>
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-0">
         {#if selectedBgCategory !== 'local'}
           {#each filteredBackgrounds as preset (preset.id)}
             {@const encoded = encodeBackground(preset)}
@@ -504,7 +572,7 @@
               onpointerenter={() => (hoveredPresetId = preset.id)}
               onpointerleave={() => (hoveredPresetId = hoveredPresetId === preset.id ? null : hoveredPresetId)}
               oncontextmenu={(e) => handlePresetContextMenu(e, preset)}
-              class="group relative rounded-xl border overflow-hidden flex flex-col transition-all bg-card {isLiveBg ? 'border-primary ring-2 ring-primary shadow-lg' : isSelectedCard ? 'border-primary/70 ring-1 ring-primary/50' : 'border-border hover:border-primary/50'}"
+              class="group relative rounded-none border overflow-hidden flex flex-col transition-colors bg-card {isLiveBg ? 'z-10 border-emerald-500' : isSelectedCard ? 'z-10 border-sky-500' : 'border-border hover:border-primary/50'}"
             >
               <button
                 type="button"
@@ -562,7 +630,7 @@
 
             <article
               oncontextmenu={(e) => handleLocalWallpaperContextMenu(e, wall)}
-              class="group relative rounded-xl border overflow-hidden flex flex-col transition-all bg-card {isLiveBg ? 'border-primary ring-2 ring-primary shadow-lg' : isSelectedCard ? 'border-primary/70 ring-1 ring-primary/50' : 'border-border hover:border-primary/50'}"
+              class="group relative rounded-none border overflow-hidden flex flex-col transition-colors bg-card {isLiveBg ? 'z-10 border-emerald-500' : isSelectedCard ? 'z-10 border-sky-500' : 'border-border hover:border-primary/50'}"
             >
               <button
                 type="button"
